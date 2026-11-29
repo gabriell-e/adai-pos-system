@@ -101,7 +101,7 @@ test('API HTTP, inventario, caja, fiado, reportes y respaldos', { timeout: 20000
       assert.equal(db.prepare("SELECT COUNT(*) FROM caja WHERE estado = 'abierta'").pluck().get(), 1)
       await enviar('/configuracion', {
         razon_social: 'Comercio sintético', ruc: '1000000-0', timbrado: '10000000',
-        timbrado_inicio: '2020-01-01', timbrado_vencimiento: '2099-12-31', factura_desde: 7
+        timbrado_inicio: '2020-01-01', timbrado_vencimiento: '2099-12-31', factura_desde: 7, factura_hasta: 49
       })
     })
 

@@ -261,6 +261,7 @@ const inicializar = db => db.transaction(() => {
   agregarColumna(db, 'ventas', 'caja_id', 'INTEGER REFERENCES caja(id)')
   agregarColumna(db, 'ventas', 'anulada_en', 'DATETIME')
   agregarColumna(db, 'ventas', 'anulada_por', 'INTEGER REFERENCES usuarios(id)')
+  agregarColumna(db, 'configuracion', 'talonario_confirmado', 'INTEGER NOT NULL DEFAULT 0')
   agregarColumna(db, 'ventas', 'documento_fiscal', 'TEXT')
   agregarColumna(db, 'caja', 'cierre_json', 'TEXT')
   agregarColumna(db, 'caja', 'registro_monetario', 'INTEGER NOT NULL DEFAULT 0')
@@ -274,6 +275,18 @@ const inicializar = db => db.transaction(() => {
       epoca TEXT NOT NULL
     );
     INSERT OR IGNORE INTO identidad_sesion VALUES (1, lower(hex(randomblob(32))));
+    CREATE TABLE IF NOT EXISTS comprobantes_preimpresos (
+      venta_id INTEGER PRIMARY KEY REFERENCES ventas(id),
+      configuracion_id INTEGER NOT NULL REFERENCES configuracion(id),
+      usuario_id INTEGER NOT NULL REFERENCES usuarios(id),
+      ruc TEXT NOT NULL,
+      timbrado TEXT NOT NULL,
+      numero_factura TEXT NOT NULL,
+      fecha_emision TEXT NOT NULL,
+      registrado_en TEXT NOT NULL,
+      datos TEXT NOT NULL,
+      UNIQUE (ruc, timbrado, numero_factura)
+    );
     CREATE TABLE IF NOT EXISTS reposiciones_stock (
       id INTEGER PRIMARY KEY,
       producto_id INTEGER NOT NULL REFERENCES productos(id),

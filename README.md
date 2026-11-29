@@ -133,7 +133,8 @@ Tablas principales: `configuracion`, `usuarios`, `categorias`, `productos`, `cli
 |--------|------|-------------|
 | GET | `/api/ventas` | Listar ventas |
 | GET | `/api/ventas/:id` | Detalle con items y datos fiscales |
-| POST | `/api/ventas` | Registrar venta (transaccional) |
+| POST | `/api/ventas` | Registrar venta comercial (transaccional) |
+| POST | `/api/ventas/:id/comprobante` | Asociar un comprobante preimpreso ya completado. Admin con clave de idempotencia. |
 | PATCH | `/api/ventas/:id/anular` | Anular y revertir stock |
 
 ### Compras
@@ -292,12 +293,6 @@ el costo vigente. El cajero puede pedir una reposición y usar
   compensaciones requieren el encabezado Idempotency-Key con UUID v4.
   Repetir la clave y el mismo cuerpo devuelve la respuesta previa cuando
   el actor sigue autorizado. Con otro cuerpo responde 409.
-- Las ventas comerciales no asignan número fiscal. Solo después de que
-  el comercio confirme el régimen, se puede configurar
-  ADAI_REGIMEN_DOCUMENTAL=preimpreso y cargar timbrado, vigencia,
-  establecimiento, punto y rango autorizados. El cajero puede elegir
-  registrar el comprobante usado. ADAI no emite ni autoriza DTE y el
-  tratamiento fiscal de descuentos y fracciones requiere confirmación.
 - Los indicadores son simplificados e incluyen IVA. Los costos sin
   evidencia histórica se muestran como indeterminados.
 
@@ -306,6 +301,40 @@ node scripts/diagnosticar-historicos.js --copia seguido de su ruta
 absoluta. El comando devuelve conteos sin modificar los datos.
 Consultá el [plan de actualización y recuperación](HANDOFF.md) antes
 de intervenir en el comercio.
+
+## Facturas físicas preimpresas
+
+Registrá la venta normalmente. En **Ventas → Detalle → Asociar factura
+física**, elegí el talonario, ingresá el número que usaste y la fecha
+del papel. Compará el número, la fecha, la condición y los importes del
+comprobante original antes de confirmar. La asociación conserva el
+número interno de venta y guarda la versión fiscal utilizada. Si anulás
+la venta, el número asociado sigue registrado. Consultá el procedimiento
+fiscal de anulación o corrección con el contador.
+
+El administrador habilita el registro con
+`ADAI_REGIMEN_DOCUMENTAL=preimpreso` después de confirmar que corresponde
+al comercio. En **Configuración**, guardá RUC, razón social, timbrado,
+vigencia, establecimiento, punto de expedición y los extremos impresos de
+cada talonario. Registrá de nuevo el rango anterior si la instalación ya
+usaba el contador automático. Los rangos se identifican por su versión,
+y su disponibilidad refleja solamente los comprobantes conocidos por ADAI.
+Verificá el papel y llevá el control de los utilizados fuera del sistema.
+
+La ficha muestra importes con IVA incluido separados por tasa y calcula
+la liquidación de referencia por tasa. Un descuento dentro de una sola
+tasa se aplica a ese grupo. Los descuentos con tasas distintas y los
+importes fraccionarios ambiguos requieren conciliación con el papel.
+Una venta interna conserva las obligaciones fiscales que le correspondan.
+El comprobante físico se completa y conserva por el procedimiento del
+comercio. ADAI registra la referencia del papel.
+
+Confirmá con el contador la situación del RUC, la obligación y la fecha de
+inicio de emisión electrónica, las notificaciones de Marandu, la validez
+del talonario y el tratamiento de correcciones, descuentos y redondeos.
+[RG DNIT 21/24](https://www.dnit.gov.py/web/portal-institucional/w/resolucion-general-dnit-n-21/24)
+[RG DNIT 52/26 y anexos](https://www.dnit.gov.py/web/e-kuatia/w/resoluci%C3%B3n-general-dnit-n%C2%B0-52/26-anexos-grupo-19-al-24-)
+[Consulta de timbrado de la DNIT](https://www.dnit.gov.py/web/portal-institucional/servicios-online-sin-clave-de-acceso)
 
 ## Ensayo de actualización sobre una copia
 

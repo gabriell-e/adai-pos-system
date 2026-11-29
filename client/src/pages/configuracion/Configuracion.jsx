@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import api from '../../api/axios'
 import useFormValidacion from '../../utils/useFormValidacion'
 import { soloTelefono, limpiar } from '../../utils/validar'
@@ -11,7 +11,7 @@ const valoresIniciales = {
   timbrado:             '',
   timbrado_inicio:      '',
   timbrado_vencimiento: '',
-  factura_desde:        '1',
+  factura_desde:        '',
   factura_hasta:        '',
   punto_expedicion:     '001',
   establecimiento:      '001'
@@ -22,6 +22,7 @@ const reglas = {
   ruc:          { label: 'El RUC',          requerido: true,  maxLength: 20  },
   timbrado:     { label: 'El timbrado',     requerido: true,  maxLength: 20  },
   timbrado_inicio: { label: 'El inicio del timbrado', requerido: true },
+  timbrado_vencimiento: { label: 'El vencimiento del timbrado', requerido: true },
   telefono: {
     label:     'Teléfono',
     requerido: false,
@@ -32,7 +33,9 @@ const reglas = {
 
 const Configuracion = () => {
   const [cargando, setCargando]   = useState(true)
-  const [autorizacion, setAutorizacion] = useState(null)
+  const [talonarios, setTalonarios] = useState([])
+  const [rangoPorConfirmar, setRangoPorConfirmar] = useState(false)
+  const [errorTalonarios, setErrorTalonarios] = useState('')
   const [guardando, setGuardando] = useState(false)
   const [exito, setExito]         = useState(false)
   const [errorApi, setErrorApi]   = useState('')
@@ -40,11 +43,24 @@ const Configuracion = () => {
   const { form, errores, handleChange, validar, resetear } =
     useFormValidacion(valoresIniciales, reglas)
 
+  const consultarTalonarios = useCallback((signal) => {
+    return api.get('/configuracion/talonarios', { signal })
+      .then(({ data }) => {
+        setTalonarios(data)
+        setErrorTalonarios('')
+      })
+      .catch(() => {
+        if (!signal?.aborted) setErrorTalonarios('No se pudo consultar el historial de talonarios.')
+      })
+  }, [])
+
   useEffect(() => {
-    api.get('/configuracion')
+    const controller = new AbortController()
+    consultarTalonarios(controller.signal)
+    api.get('/configuracion', { signal: controller.signal })
       .then(res => {
         const c = res.data
-        setAutorizacion(c)
+        setRangoPorConfirmar(!c.talonario_confirmado)
         resetear({
           razon_social:         c.razon_social         || '',
           ruc:                  c.ruc                  || '',
@@ -53,15 +69,16 @@ const Configuracion = () => {
           timbrado:             c.timbrado              || '',
           timbrado_inicio:      c.timbrado_inicio?.slice(0, 10) || '',
           timbrado_vencimiento: c.timbrado_vencimiento?.slice(0, 10) || '',
-          factura_desde:        String(c.factura_desde  ?? 1),
-          factura_hasta:        c.factura_hasta == null ? '' : String(c.factura_hasta),
+          factura_desde:        c.talonario_confirmado ? String(c.factura_desde) : '',
+          factura_hasta:        c.talonario_confirmado ? String(c.factura_hasta) : '',
           punto_expedicion:     c.punto_expedicion      || '001',
           establecimiento:      c.establecimiento       || '001'
         })
       })
-      .catch(err => { if (err.response?.status !== 404) setErrorApi('No se pudo cargar la configuración') }) // Si no existe config aún, formulario vacío
-      .finally(() => setCargando(false))
-  }, [resetear])
+      .catch(err => { if (!controller.signal.aborted && err.response?.status !== 404) setErrorApi('No se pudo cargar la configuración') }) // Si no existe config aún, formulario vacío
+      .finally(() => { if (!controller.signal.aborted) setCargando(false) })
+    return () => controller.abort()
+  }, [consultarTalonarios, resetear])
 
   const handleSubmit = async (e) => {
     e.preventDefault()
@@ -84,7 +101,8 @@ const Configuracion = () => {
         punto_expedicion:     form.punto_expedicion || '001',
         establecimiento:      form.establecimiento  || '001'
       })
-      setAutorizacion({ ...form })
+      setRangoPorConfirmar(false)
+      await consultarTalonarios()
       setExito(true)
       setTimeout(() => setExito(false), 3000)
     } catch (err) {
@@ -175,9 +193,12 @@ const Configuracion = () => {
         {/* Datos de facturación */}
         <div className="bg-white rounded-xl shadow-sm p-6 space-y-4">
           <h2 className="text-sm font-semibold text-gray-700 uppercase tracking-wide">
-            Facturación (SET)
+            Talonario de facturas físicas
           </h2>
 
+          {rangoPorConfirmar && <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+            Confirmá el primer y el último número impresos del talonario. Los números de la configuración anterior podían ser el siguiente correlativo.
+          </p>}
           <div className="grid grid-cols-2 gap-4">
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
@@ -240,10 +261,11 @@ const Configuracion = () => {
 
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
-                Vencimiento timbrado
+                Vencimiento timbrado <span className="text-red-500">*</span>
               </label>
               <input
                 type="date"
+                required
                 value={form.timbrado_vencimiento}
                 onChange={e => handleChange('timbrado_vencimiento', e.target.value)}
                 className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
@@ -251,31 +273,24 @@ const Configuracion = () => {
             </div>
           </div>
 
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
-              Número de factura inicial
+          <div className="grid gap-4 sm:grid-cols-2">
+            <label className="block text-sm font-medium text-gray-700">
+              Primer número del talonario
+              <input type="number" required min="1" max="9999999" step="1" value={form.factura_desde}
+                onChange={e => handleChange('factura_desde', e.target.value)}
+                className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2" />
             </label>
-            <input
-              type="number"
-              value={form.factura_desde}
-              readOnly={autorizacion && autorizacion.timbrado === form.timbrado && autorizacion.establecimiento === form.establecimiento && autorizacion.punto_expedicion === form.punto_expedicion}
-              max={9999999}
-              onChange={e => handleChange('factura_desde', e.target.value)}
-              className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              min="1"
-            />
-            <p className="text-xs text-gray-400 mt-1">
-              Este número se incrementa automáticamente con cada venta
-            </p>
+            <label className="block text-sm font-medium text-gray-700">
+              Último número del talonario
+              <input type="number" required min="1" max="9999999" step="1" value={form.factura_hasta}
+                onChange={e => handleChange('factura_hasta', e.target.value)}
+                className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2" />
+            </label>
           </div>
+          <p className="text-xs text-gray-600">
+            Cargá el rango impreso. Al cambiar de talonario, los anteriores quedan disponibles para registrar facturas históricas.
+          </p>
         </div>
-
-        <label className="block text-sm">
-          Último número autorizado
-          <input type="number" min="1" max="9999999" step="1" value={form.factura_hasta}
-            onChange={e => handleChange('factura_hasta', e.target.value)}
-            className="block border border-gray-300 rounded-lg px-3 py-2" />
-        </label>
 
         {errorApi && (
           <p className="text-red-500 text-sm bg-red-50 border border-red-200 rounded-lg px-3 py-2">
@@ -300,6 +315,19 @@ const Configuracion = () => {
         </div>
 
       </form>
+      <section className="mt-6 rounded-xl bg-white p-6 text-sm shadow-sm">
+        <h2 className="mb-3 font-semibold text-gray-800">Historial de talonarios</h2>
+        {errorTalonarios ? <p role="alert" className="text-red-700">{errorTalonarios}</p> :
+          talonarios.length === 0 ? <p className="text-gray-600">Aún no hay rangos confirmados.</p> :
+            <ul className="divide-y divide-gray-100">
+              {talonarios.map(t => <li key={t.id} className="py-2">
+                <span className="font-medium">Timbrado {t.timbrado} · {t.establecimiento}-{t.punto_expedicion}</span>
+                <span className="block text-gray-600">
+                  {String(t.factura_desde).padStart(7, '0')} a {String(t.factura_hasta).padStart(7, '0')} · {t.timbrado_inicio} a {t.timbrado_vencimiento}
+                </span>
+              </li>)}
+            </ul>}
+      </section>
     </div>
   )
 }

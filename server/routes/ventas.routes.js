@@ -10,6 +10,7 @@ router.get('/documentacion', (req, res) => res.json({ preimpreso: process.env.AD
 router.get('/:id',               ctrl.getById)
 router.post('/',                 permitir('ventas.crear'), ctrl.crear)
 router.patch('/:id/cobrar', permitir('fiado.cobrar'), ctrl.cobrar)
+router.post('/:id/comprobante', soloAdmin, ctrl.asociarComprobante)
 router.patch('/:id/anular', soloAdmin, ctrl.anular)
 
 router.post('/:id/reembolsar', soloAdmin, ctrl.reembolsar)

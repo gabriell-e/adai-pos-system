@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react'
 import { BrowserRouter, Routes, Route } from 'react-router-dom'
 import { AuthProvider } from './context/AuthProvider'
 import PrivateRoute from './components/PrivateRoute'
@@ -16,9 +17,10 @@ import Compras  from './pages/compras/Compras'
 import Caja     from './pages/caja/Caja'
 import Dashboard      from './pages/dashboard/Dashboard'
 import Reportes       from './pages/reportes/Reportes'
-import Configuracion  from './pages/configuracion/Configuracion'
 import Respaldos      from './pages/Respaldos'
 import Gastos         from './pages/gastos/Gastos'
+
+const Configuracion = lazy(() => import('./pages/configuracion/Configuracion'))
 
 const App = () => (
   <BrowserRouter>
@@ -44,7 +46,7 @@ const App = () => (
                 <Route path="/usuarios"    element={<PrivateRoute soloAdmin><Usuarios /></PrivateRoute>} />
                 <Route path="/caja"         element={<Caja />} />
                 <Route path="/reportes"    element={<PrivateRoute soloAdmin><Reportes /></PrivateRoute>} />
-                <Route path="/configuracion" element={<PrivateRoute soloAdmin><Configuracion /></PrivateRoute>} />
+                <Route path="/configuracion" element={<PrivateRoute soloAdmin><Suspense fallback={<p role="status">Cargando configuración…</p>}><Configuracion /></Suspense></PrivateRoute>} />
                 <Route path="/respaldos"    element={<PrivateRoute soloAdmin><Respaldos /></PrivateRoute>} />
                 <Route path="/gastos"       element={<Gastos />} />
               </Routes>

@@ -54,8 +54,6 @@ const NuevaVenta = () => {
   const [errorCliente, setErrorCliente] = useState('')
 
   // Pago
-  const [documentos, setDocumentos] = useState(null)
-  const [registrarComprobante, setRegistrarComprobante] = useState(false)
   const [tipoPago, setTipoPago]       = useState('efectivo')
   const [montoPagado, setMontoPagado] = useState('')
   const [descuento, setDescuento]     = useState(0)
@@ -73,16 +71,14 @@ const NuevaVenta = () => {
 
   useEffect(() => {
     const cargarDatos = async () => {
-      const [prodRes, cliRes, cajaRes, documentosRes] = await Promise.all([
+      const [prodRes, cliRes, cajaRes] = await Promise.all([
         api.get('/productos'),
         api.get('/clientes'),
-        api.get('/caja/activa').catch(() => ({ data: null })),
-        api.get('/ventas/documentacion')
+        api.get('/caja/activa').catch(() => ({ data: null }))
       ])
       setProductos(prodRes.data.filter(p => p.activo === 1))
       setClientes(cliRes.data)
       setCajaAbierta(cajaRes.data)
-      setDocumentos(documentosRes.data)
     }
     cargarDatos().catch(() => setError('No se pudieron cargar los datos de la venta'))
   }, [])
@@ -412,7 +408,6 @@ const NuevaVenta = () => {
     setCargando(true)
     try {
       const payload = {
-        comprobante:     registrarComprobante ? 'preimpreso' : 'comercial',
         usuario_id:      usuario.id,
         cliente_id:      clienteSeleccionado?.id || null,
         condicion_venta: condicion,
@@ -848,10 +843,6 @@ const NuevaVenta = () => {
           </p>
         )}
 
-        {documentos?.preimpreso && <label className="text-sm flex items-center gap-2">
-          <input type="checkbox" checked={registrarComprobante} onChange={e => setRegistrarComprobante(e.target.checked)} />
-          Registrar comprobante preimpreso
-        </label>}
         {aviso && <p role="status" className="text-sm text-emerald-800">{aviso}</p>}
         {faltante && <div className="space-y-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
           <p>Stock insuficiente para {faltante.nombre}. Revisá las cantidades del carrito.</p>

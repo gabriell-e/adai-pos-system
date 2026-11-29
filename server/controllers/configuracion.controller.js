@@ -1,3 +1,4 @@
+const { fechaValida, numerosRegistrados } = require('../utils/preimpresos')
 const { db } = require('../db')
 
 const get = (req, res) => {
@@ -10,10 +11,15 @@ const get = (req, res) => {
   }
 }
 
-const fechaValida = fecha => {
-  if (typeof fecha !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(fecha)) return false
-  const fechaUtc = new Date(fecha + 'T00:00:00Z')
-  return Number.isFinite(fechaUtc.getTime()) && fechaUtc.toISOString().slice(0, 10) === fecha
+const talonarios = (_req, res) => {
+  const filas = db.prepare(`
+    SELECT id, timbrado, establecimiento, punto_expedicion, timbrado_inicio,
+      timbrado_vencimiento, factura_desde, factura_hasta, ruc
+    FROM configuracion WHERE talonario_confirmado = 1 ORDER BY id DESC
+  `).all()
+  res.json(filas.map(({ ruc, ...fila }) => ({
+    ...fila, disponibles: fila.factura_hasta - fila.factura_desde + 1 - numerosRegistrados({ ...fila, ruc }).size
+  })))
 }
 
 const upsert = (req, res) => {
@@ -23,15 +29,16 @@ const upsert = (req, res) => {
     factura_desde, factura_hasta, punto_expedicion, establecimiento
   } = req.body ?? {}
 
-  if (!razon_social) return res.status(400).json({ error: 'La razón social es obligatoria' })
+  if (typeof razon_social !== 'string' || !razon_social.trim()) return res.status(400).json({ error: 'La razón social es obligatoria' })
   if (!ruc)          return res.status(400).json({ error: 'El RUC es obligatorio' })
-  if (!timbrado)     return res.status(400).json({ error: 'El timbrado es obligatorio' })
+  if (typeof timbrado !== 'string') return res.status(400).json({ error: 'El timbrado es obligatorio' })
   if (!timbrado_inicio) return res.status(400).json({ error: 'La fecha de inicio del timbrado es obligatoria' })
 
-  if (!fechaValida(timbrado_inicio) || (timbrado_vencimiento && (
-    !fechaValida(timbrado_vencimiento) || timbrado_vencimiento < timbrado_inicio
-  ))) return res.status(400).json({ error: 'Las fechas de timbrado no son válidas' })
+  if (!fechaValida(timbrado_inicio) || !fechaValida(timbrado_vencimiento) || timbrado_vencimiento < timbrado_inicio) return res.status(400).json({ error: 'Las fechas de timbrado no son válidas' })
 
+  if (![factura_desde, factura_hasta].every(Number.isSafeInteger) ||
+      factura_desde < 1 || factura_hasta < factura_desde || factura_hasta > 9999999)
+    return res.status(400).json({ error: 'Ingresá el inicio y fin impresos del talonario' })
   try {
     const punto = punto_expedicion || '001'
     const local = establecimiento || '001'
@@ -40,31 +47,25 @@ const upsert = (req, res) => {
       return res.status(400).json({ error: 'RUC, timbrado o serie inválidos' })
     const crearVersion = db.transaction(() => {
       const anterior = db.prepare('SELECT * FROM configuracion ORDER BY id DESC LIMIT 1').get()
-      const mismaAutorizacion = anterior?.timbrado === timbrado && anterior.establecimiento === local && anterior.punto_expedicion === punto
-      const ultimo = db.prepare(`
-        SELECT MAX(CAST(substr(numero_factura, 9) AS INTEGER)) AS n
-        FROM ventas WHERE numero_factura GLOB ?
-      `).get(local + '-' + punto + '-[0-9]*').n
-      const correlativo = mismaAutorizacion ? anterior.factura_desde : factura_desde ?? 1
-      const limite = factura_hasta ?? (mismaAutorizacion ? anterior.factura_hasta : null)
-      if (!Number.isSafeInteger(correlativo) || correlativo < 1 || correlativo > 9999999 ||
-          (ultimo != null && correlativo <= ultimo) ||
-          (limite != null && (!Number.isSafeInteger(limite) || limite < correlativo || limite > 9999999))) {
-        return null
-      }
+      const valores = [razon_social.trim(), ruc, direccion || null, telefono || null, timbrado,
+        timbrado_inicio, timbrado_vencimiento, factura_desde, factura_hasta, punto, local]
+      const mismosValores = anterior?.talonario_confirmado && [
+        anterior.razon_social, anterior.ruc, anterior.direccion, anterior.telefono, anterior.timbrado,
+        anterior.timbrado_inicio, anterior.timbrado_vencimiento, anterior.factura_desde, anterior.factura_hasta,
+        anterior.punto_expedicion, anterior.establecimiento
+      ].every((valor, i) => valor === valores[i])
+      if (mismosValores) return { id: anterior.id, actualizada: true }
       const result = db.prepare(`
         INSERT INTO configuracion (razon_social, ruc, direccion, telefono, timbrado, timbrado_inicio,
-          timbrado_vencimiento, factura_desde, factura_hasta, punto_expedicion, establecimiento)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(razon_social, ruc, direccion || null, telefono || null, timbrado, timbrado_inicio,
-        timbrado_vencimiento || null, correlativo, limite, punto, local)
+          timbrado_vencimiento, factura_desde, factura_hasta, punto_expedicion, establecimiento, talonario_confirmado)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+      `).run(...valores)
       return { id: result.lastInsertRowid, actualizada: Boolean(anterior) }
     }).immediate()
-    if (!crearVersion) return res.status(400).json({ error: 'El rango debe ser válido y posterior a la numeración de esa serie' })
     res.status(crearVersion.actualizada ? 200 : 201).json({ id: crearVersion.id, mensaje: 'Configuración guardada' })
   } catch (err) {
     res.status(500).json({ error: err.message })
   }
 }
 
-module.exports = { get, upsert }
+module.exports = { get, upsert, talonarios }

@@ -314,23 +314,14 @@ test('Ciclo compra, venta mixta, fiado, inventario, Excel, caja y anulación', a
   const producto5 = await api('/productos', { method: 'POST', status: 201, body: {
     nombre: 'Peso de prueba', precio_venta: 2100, stock: 0.3, unidad: 'kg', tasa_iva: 5
   } })
-  const datos = { tipo_pago: 'fiado', cliente_id: cliente.id, comprobante: 'preimpreso', items: [
+  const datos = { tipo_pago: 'fiado', cliente_id: cliente.id, items: [
     { producto_id: producto5.id, cantidad: 0.1, precio_unitario: 2100 },
     { producto_id: producto5.id, cantidad: 0.2, precio_unitario: 2100 }
   ] }
-  db.exec('UPDATE configuracion SET factura_desde = 10000000')
-  await api('/ventas', { method: 'POST', body: datos, status: 409 })
-  db.exec('UPDATE configuracion SET factura_desde = 9999999')
+  await api('/ventas', { method: 'POST', body: { ...datos, comprobante: 'preimpreso' }, status: 409 })
   const porPeso = await api('/ventas', { method: 'POST', body: datos, status: 201 })
-  assert.equal(porPeso.numero_factura, '001-002-9999999')
-  assert.equal((await api('/ventas/' + porPeso.venta_id)).timbrado, '12345678')
-  await api('/ventas', { method: 'POST', body: datos, status: 409 })
-  await api('/configuracion', { method: 'POST', body: {
-    razon_social: 'Comercio renovado', ruc: '12345-6', timbrado: '87654321', timbrado_inicio: '2020-01-01',
-    timbrado_vencimiento: '2099-12-31', factura_desde: 1, factura_hasta: 2,
-    establecimiento: '001', punto_expedicion: '003'
-  } })
-  assert.equal((await api('/ventas/' + porPeso.venta_id)).timbrado, '12345678')
+  assert.equal(porPeso.numero_factura, null)
+  assert.equal(correlativo(), 1)
   assert.equal(porPeso.total, 630)
   assert.equal(porPeso.iva_5, 30)
   const rutaPeso = '/ventas/' + porPeso.venta_id
@@ -693,6 +684,69 @@ test('Ensayo de actualización sobre respaldo sintético preserva filas y verifi
   } finally {
     rmSync(require('node:path').dirname(resultado.informe), { recursive: true, force: true })
   }
+})
+
+test('A19: asocia el número usado en papel sin repetir stock, caja ni la venta', async () => {
+  const crearTalonario = cuerpo => api('/configuracion', { method: 'POST', body: {
+    razon_social: 'Local sintético', ruc: '123-4', establecimiento: '007', punto_expedicion: '008',
+    timbrado: '12341234', timbrado_inicio: '2000-01-01', timbrado_vencimiento: '2000-12-31',
+    factura_desde: 40, factura_hasta: 42, ...cuerpo
+  } })
+  const viejo = await crearTalonario({})
+  const articulo = (tasa_iva, precio_venta) => api('/productos', { method: 'POST', status: 201,
+    body: { nombre: 'Regresión IVA ' + tasa_iva, tasa_iva, precio_venta, stock: 10 } })
+  const a = await articulo(10, 1210018), b = await articulo(5, 420), c = await articulo(0, 200)
+  const lineas = (articulos) => articulos.map(p => ({ producto_id: p.id, cantidad: 1, precio_unitario: p.precio_venta }))
+  const vender = (articulos, descuento) => api('/ventas', { method: 'POST', status: 201,
+    body: { tipo_pago: 'efectivo', items: lineas(articulos), descuento } })
+  const principal = await vender([a])
+  const mixta = await vender([a, b, c])
+  const conDescuento = await vender([a], 18)
+  const pendiente = await vender([a, b], 1)
+  const extra = await vender([a])
+  const deHoy = await vender([a])
+  const fechaHistorica = db.prepare("UPDATE ventas SET creado_en = '2000-02-29 09:00:00' WHERE id = ?")
+  for (const venta of [principal, mixta, conDescuento, pendiente, extra]) fechaHistorica.run(venta.venta_id)
+  assert.equal((await crearTalonario({})).id, viejo.id)
+  const conteos = () => ['ventas', 'movimientos_stock', 'movimientos_caja'].map(t => db.prepare('SELECT COUNT(*) FROM ' + t).pluck().get())
+  const previo = conteos()
+  const ruta = v => '/ventas/' + v.venta_id
+  const asociar = (venta, numero, cambios = {}, status = 201, opciones = {}) => api(ruta(venta) + '/comprobante', {
+    method: 'POST', status, body: { configuracion_id: viejo.id, fecha_emision: '2000-02-29', numero, ...cambios }, ...opciones
+  })
+  assert.equal((await api(ruta(principal))).comprobante, null)
+  await asociar(principal, 'XX', {}, 400)
+  await asociar(principal, 39, {}, 400)
+  await asociar(deHoy, 42, {}, 409)
+  await asociar(principal, 42, { fecha_emision: '2001-01-01' }, 409)
+  await asociar(principal, 42, { fecha_emision: '2000-02-29' }, 403, { token: cajero })
+  const clave = randomUUID()
+  const respuestas = await Promise.all([1, 2].map(() => asociar(principal, '0000042', {}, 201, { clave })))
+  assert.deepEqual(respuestas[0], respuestas[1])
+  assert.equal(respuestas[0].numero_factura, '007-008-0000042')
+  assert.equal(respuestas[0].iva_10, 110002)
+  assert.equal(respuestas[0].subtotal_gravado_10, 1210018)
+  await asociar(principal, 41, {}, 409, { clave })
+  await asociar(mixta, 42, {}, 409)
+  const combinado = await asociar(mixta, 40)
+  assert.equal(combinado.iva_5, 20)
+  assert.equal(combinado.subtotal_exento, 200)
+  await asociar(pendiente, 41, {}, 409)
+  assert.equal((await asociar(conDescuento, 41)).iva_10, 110000)
+  await asociar(extra, 41, {}, 409)
+  assert.equal((await api('/configuracion/talonarios')).find(t => t.id === viejo.id).disponibles, 0)
+  assert.deepEqual(conteos(), previo)
+  assert.equal((await api('/ventas?busqueda=007-008-0000042')).ventas[0].id, principal.venta_id)
+  const nuevo = await crearTalonario({ timbrado: '23452345', timbrado_inicio: '2001-01-01', timbrado_vencimiento: '2099-01-01' })
+  assert.equal((await asociar(extra, 42, { configuracion_id: nuevo.id, fecha_emision: '2001-01-01' })).timbrado, '23452345')
+  await api(ruta(principal) + '/anular', { method: 'PATCH' })
+  const anulada = (await api(ruta(principal))).comprobante
+  assert.equal(anulada.numero_factura, '007-008-0000042')
+  assert.equal(anulada.timbrado, '12341234')
+  assert.equal(anulada.anulacion_comercial, true)
+  assert.equal((await api('/configuracion/talonarios')).find(t => t.id === viejo.id).disponibles, 0)
+  assert.equal(db.pragma('integrity_check', { simple: true }), 'ok')
+  assert.deepEqual(db.pragma('foreign_key_check'), [])
 })
 
 test('Respaldo fallido, validación previa y restauración íntegra en la copia sintética', async () => {

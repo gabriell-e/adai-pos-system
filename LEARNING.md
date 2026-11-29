@@ -164,3 +164,18 @@ de Development Workflow. Queda en este repositorio para revisión.
   de una actualización autorizada. Una copia de rollback comprobada prueba
   la reversibilidad del snapshot, y la conciliación se ensaya aparte si
   ya se registraron operaciones con la versión nueva.
+
+## El correlativo vive también fuera del POS
+
+- Asociar manualmente el comprobante real permite que el talonario sirva
+  también para operaciones externas. Reservar el número al guardar el
+  comprobante, con unicidad e idempotencia en una sola transacción.
+- Distinguir fecha del papel, fecha de la venta y fecha de registro. Los
+  timbrados vencidos pueden tener documentos históricos válidos. La
+  anulación comercial conserva el vínculo y exige tratar por separado
+  una devolución de fondos y el procedimiento de corrección fiscal.
+- Separar importe gravado IVA incluido, importe exento y liquidación.
+  Una tasa se puede aplicar al total neto de ese grupo. Si el descuento
+  atraviesa tasas distintas, conservar la incertidumbre hasta contrastar
+  su distribución con el original. Las comprobaciones aritméticas y
+  la validación de la situación tributaria requieren evidencias distintas.

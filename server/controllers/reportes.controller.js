@@ -195,7 +195,7 @@ const ventas = (req, res) => {
     const sql = `
       SELECT
         v.id,
-        v.numero_factura,
+        COALESCE((SELECT cp.numero_factura FROM comprobantes_preimpresos cp WHERE cp.venta_id = v.id), v.numero_factura) AS numero_factura,
         v.creado_en,
         v.tipo_pago,
         v.condicion_venta,
@@ -285,7 +285,7 @@ const ventasExcel = (req, res) => {
 
     const sql = `
       SELECT
-        v.numero_factura AS "N° Factura",
+        COALESCE((SELECT cp.numero_factura FROM comprobantes_preimpresos cp WHERE cp.venta_id = v.id), v.numero_factura) AS "N° Factura",
         v.creado_en AS "Fecha",
         COALESCE(c.nombre, 'Consumidor final') AS "Cliente",
         c.ruc_ci AS "RUC/CI",
@@ -307,7 +307,7 @@ const ventasExcel = (req, res) => {
     // Detalles de productos vendidos
     const detSql = `
       SELECT
-        v.numero_factura AS "N° Factura",
+        COALESCE((SELECT cp.numero_factura FROM comprobantes_preimpresos cp WHERE cp.venta_id = v.id), v.numero_factura) AS "N° Factura",
         v.creado_en AS "Fecha Venta",
         COALESCE(c.nombre, 'Consumidor final') AS "Cliente",
         p.nombre AS "Producto",

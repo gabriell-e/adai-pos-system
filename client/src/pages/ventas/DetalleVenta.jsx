@@ -1,3 +1,4 @@
+import ComprobantePreimpreso from './ComprobantePreimpreso'
 import { formatoCantidad } from '../../utils/presentaciones'
 import CobrarFiado from '../../components/CobrarFiado'
 import useOperacion from '../../api/useOperacion'
@@ -16,6 +17,7 @@ const DetalleVenta = () => {
   const esAdmin = usuario?.rol === 'admin'
   const [venta, setVenta]     = useState(null)
   const [cargando, setCargando] = useState(true)
+  const [preimpresoHabilitado, setPreimpresoHabilitado] = useState(false)
 
   useEffect(() => {
     api.get(`/ventas/${id}`)
@@ -23,6 +25,15 @@ const DetalleVenta = () => {
       .catch(() => navigate('/ventas'))
       .finally(() => setCargando(false))
   }, [id, navigate])
+
+  useEffect(() => {
+    if (!esAdmin) return
+    const controller = new AbortController()
+    api.get('/ventas/documentacion', { signal: controller.signal })
+      .then(({ data }) => setPreimpresoHabilitado(data.preimpreso))
+      .catch(() => { if (!controller.signal.aborted) setPreimpresoHabilitado(false) })
+    return () => controller.abort()
+  }, [esAdmin])
 
   const anular = async () => {
     if (!confirm('¿Anular esta venta y revertir el stock? Si hubo devolución de dinero, registrala después.')) return
@@ -59,11 +70,11 @@ const DetalleVenta = () => {
     <div className="max-w-2xl mx-auto">
 
       {/* Encabezado */}
-      <div className="flex items-center justify-between mb-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
         <div>
           <div className="flex items-center gap-3">
             <h1 className="text-2xl font-bold text-gray-800">
-              {venta.numero_factura ? `Comprobante registrado ${venta.numero_factura}` : `Venta #${venta.id}`}
+              Venta #{venta.id}
             </h1>
             <span className={`
               px-2 py-0.5 rounded-full text-xs font-medium
@@ -76,7 +87,7 @@ const DetalleVenta = () => {
           </div>
           <p className="text-sm text-gray-500 mt-0.5">{venta.creado_en}</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Link
             to="/ventas/nueva"
             className="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors"
@@ -136,13 +147,10 @@ const DetalleVenta = () => {
           <p className="text-gray-500">Condición</p>
           <p className="font-medium text-gray-800 capitalize">{venta.condicion_venta}</p>
         </div>
-        {venta.timbrado && (
-          <div>
-            <p className="text-gray-500">Timbrado</p>
-            <p className="font-medium text-gray-800">{venta.timbrado}</p>
-          </div>
-        )}
       </div>
+
+      <ComprobantePreimpreso venta={venta} habilitado={esAdmin && preimpresoHabilitado}
+        onAsociado={comprobante => setVenta(prev => ({ ...prev, comprobante }))} />
 
       {/* Detalle productos */}
       <div className="bg-white rounded-xl shadow-sm overflow-hidden mb-4">

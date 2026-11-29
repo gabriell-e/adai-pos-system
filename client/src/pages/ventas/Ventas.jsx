@@ -204,7 +204,7 @@ const Ventas = () => {
         <table className="w-full text-sm">
           <thead className="bg-gray-50 text-gray-600 uppercase text-xs">
             <tr>
-              <th className="px-4 py-3 text-left">Factura</th>
+              <th className="px-4 py-3 text-left">Venta / factura física</th>
               <th className="px-4 py-3 text-left">Cliente</th>
               <th className="px-4 py-3 text-left">Cajero</th>
               <th className="px-4 py-3 text-center">Pago</th>
@@ -225,7 +225,7 @@ const Ventas = () => {
               const badge = badgePago(v)
               return (
                 <tr key={v.id} className={`hover:bg-gray-50 transition-colors ${v.estado === 'anulada' ? 'opacity-50' : ''}`}>
-                  <td className="px-4 py-3 font-mono text-xs text-gray-600">{v.numero_factura || `#${v.id}`}</td>
+                  <td className="px-4 py-3 font-mono text-xs text-gray-600">#{v.id}{v.numero_factura && <span className="block">{v.numero_factura}</span>}</td>
                   <td className="px-4 py-3 text-gray-700">{v.cliente_nombre || <span className="text-gray-300">Consumidor final</span>}</td>
                   <td className="px-4 py-3 text-gray-600">{v.cajero_nombre}</td>
                   <td className="px-4 py-3 text-center">

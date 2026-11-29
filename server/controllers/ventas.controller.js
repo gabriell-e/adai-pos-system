@@ -1,3 +1,4 @@
+const { asociarComprobante } = require('./preimpresos.controller')
 const { cobrarDeudas } = require('../utils/cobros')
 const { db } = require('../db')
 const { ahora } = require('../utils/fecha')
@@ -21,14 +22,6 @@ const calcularIVA = (subtotal, tasa) => {
     return { gravado: subtotal - iva, iva, exento: 0 }
   }
   return { gravado: 0, iva: 0, exento: subtotal }
-}
-
-const generarNumeroFactura = (config) => {
-  if (!config) return null
-  if (!Number.isSafeInteger(config.factura_desde) || config.factura_desde < 1 || config.factura_desde > 9999999)
-    throw new Error('El correlativo de factura está fuera de rango')
-  const nro = String(config.factura_desde).padStart(7, '0')
-  return `${config.establecimiento}-${config.punto_expedicion}-${nro}`
 }
 
 // ─── GET ALL (paginado + filtros en SQL) ──────────────────────────────────
@@ -61,16 +54,16 @@ const getAll = (req, res) => {
 
       // norm() en las dos columnas y en el patrón: sin las tres partes, "jose"
       // no encuentra "José".
-      where.push('(norm(v.numero_factura) LIKE ? OR norm(c.nombre) LIKE ?)')
+      where.push('(norm(COALESCE(cp.numero_factura, v.numero_factura)) LIKE ? OR norm(c.nombre) LIKE ?)')
       params.push(`%${q}%`, `%${q}%`)
 
       ordenSql = `
         ORDER BY
           CASE
-            WHEN norm(v.numero_factura) = ? THEN 0
+            WHEN norm(COALESCE(cp.numero_factura, v.numero_factura)) = ? THEN 0
             WHEN norm(c.nombre)        = ? THEN 1
             WHEN norm(c.nombre) LIKE ?      THEN 2
-            WHEN norm(v.numero_factura) LIKE ? THEN 3
+            WHEN norm(COALESCE(cp.numero_factura, v.numero_factura)) LIKE ? THEN 3
             ELSE 4
           END,
           v.creado_en DESC, v.id DESC
@@ -93,7 +86,7 @@ const getAll = (req, res) => {
 
     const ventas = db.prepare(`
       SELECT
-        v.id, v.numero_factura, v.cliente_id,
+        v.id, COALESCE(cp.numero_factura, v.numero_factura) AS numero_factura, v.cliente_id,
         v.usuario_id, v.tipo_pago, v.condicion_venta, v.descuento,
         v.total, v.estado, v.fiado_pagada, v.creado_en,
         ${saldoFiado} AS monto_fiado,
@@ -103,6 +96,7 @@ const getAll = (req, res) => {
         u.nombre AS cajero_nombre
       FROM ventas v
       LEFT JOIN clientes c ON v.cliente_id = c.id
+      LEFT JOIN comprobantes_preimpresos cp ON cp.venta_id = v.id
       LEFT JOIN usuarios u ON v.usuario_id = u.id
       ${whereSql}
       ${ordenSql}
@@ -115,6 +109,7 @@ const getAll = (req, res) => {
              COALESCE(SUM(CASE WHEN v.estado = 'completada' AND (${saldoPendiente}) > 0 THEN 1 ELSE 0 END), 0) AS fiados_pendientes
       FROM ventas v
       LEFT JOIN clientes c ON v.cliente_id = c.id
+      LEFT JOIN comprobantes_preimpresos cp ON cp.venta_id = v.id
       ${whereSql}
     `).get(...params)
 
@@ -190,14 +185,18 @@ const getById = (req, res) => {
       WHERE dv.venta_id = ?
     `).all(req.params.id)
 
-    const documento = venta.documento_fiscal ? JSON.parse(venta.documento_fiscal) : null
+    const documento = db.prepare(`
+      SELECT CASE WHEN json_valid(?) THEN ? END
+    `).pluck().get(venta.documento_fiscal, venta.documento_fiscal)
+    const asociado = db.prepare('SELECT datos FROM comprobantes_preimpresos WHERE venta_id = ?').pluck().get(venta.id)
+    const comprobante = asociado ? { ...JSON.parse(asociado), anulacion_comercial: venta.estado === 'anulada' } : null
     const lineas = esAdmin(req.usuario) ? detalle : detalle.map(({ precio_compra_unitario, ...item }) => item)
     const cobros = esAdmin(req.usuario) ? db.prepare(`
       SELECT m.id, m.monto, m.medio, m.creado_en, r.id AS compensado
       FROM movimientos_caja m LEFT JOIN movimientos_caja r ON r.compensa_id = m.id
       WHERE m.venta_id = ? AND m.tipo = 'fiado' ORDER BY m.id
     `).all(venta.id) : undefined
-    res.json({ ...venta, ...documento, detalle: lineas, cobros,
+    res.json({ ...venta, ...(documento ? JSON.parse(documento) : null), comprobante, numero_factura: comprobante?.numero_factura ?? venta.numero_factura, detalle: lineas, cobros,
       reembolso_pendiente: esAdmin(req.usuario) && venta.estado === 'anulada' ? pagosSinCompensar(venta.id).length > 0 : undefined })
   } catch (err) {
     res.status(500).json({ error: err.message })
@@ -230,31 +229,8 @@ const crear = (req, res) => {
       const modo = req.body?.comprobante
       if (modo != null && !['comercial', 'preimpreso'].includes(modo))
         throw errorOperacion(400, 'Tipo de registro documental inválido')
-      const habilitado = process.env.ADAI_REGIMEN_DOCUMENTAL === 'preimpreso'
-      if (modo === 'preimpreso' && !habilitado) throw errorOperacion(409, 'El registro preimpreso no está habilitado')
-      const preimpreso = habilitado && modo === 'preimpreso'
-      const config = preimpreso ? db.prepare('SELECT * FROM configuracion ORDER BY id DESC LIMIT 1').get() : null
+      if (modo === 'preimpreso') throw errorOperacion(409, 'Registrá la venta y asociá el comprobante físico desde su detalle')
       const fechaVenta = ahora()
-      const diaVenta = fechaVenta.slice(0, 10)
-      if (preimpreso && (!config || !/^\d{8}$/.test(config.timbrado) || !/^\d{3}$/.test(config.establecimiento)
-          || !/^\d{3}$/.test(config.punto_expedicion) || !config.timbrado_vencimiento
-          || diaVenta < config.timbrado_inicio || diaVenta > config.timbrado_vencimiento))
-        throw errorOperacion(409, 'El comprobante preimpreso requiere un timbrado configurado y vigente')
-      if (preimpreso && (!Number.isSafeInteger(config.factura_hasta) || config.factura_desde > config.factura_hasta))
-        throw errorOperacion(409, 'El rango de comprobantes está agotado o incompleto')
-      if (preimpreso && (descuento ?? 0) > 0)
-        throw errorOperacion(409, 'Registrá la venta como operación comercial. La regla fiscal de descuentos requiere confirmación.')
-      const documento = config && JSON.stringify({
-        razon_social: config.razon_social, empresa_ruc: config.ruc, direccion: config.direccion,
-        timbrado: config.timbrado, timbrado_inicio: config.timbrado_inicio,
-        timbrado_vencimiento: config.timbrado_vencimiento, establecimiento: config.establecimiento,
-        punto_expedicion: config.punto_expedicion, regimen: 'preimpreso'
-      })
-      const numero_factura = generarNumeroFactura(config)
-      if (config) {
-        db.prepare('UPDATE configuracion SET factura_desde = factura_desde + 1 WHERE id = ?')
-          .run(config.id)
-      }
 
       // 2. Validar productos y calcular totales
       let subtotal_gravado_10 = 0
@@ -332,8 +308,6 @@ const crear = (req, res) => {
         if (item.contenido_esperado != null && item.contenido_esperado !== unidadesPorPaquete)
           throw errorOperacion(409, 'Cambió el contenido de la presentación. Quitá la línea y volvé a agregarla.')
         const subtotal = precioUnitario * item.cantidad
-        if (preimpreso && Math.abs(subtotal - Math.round(subtotal)) > Math.max(1, subtotal) * Number.EPSILON * 4)
-          throw errorOperacion(409, 'El importe fraccionario requiere una regla fiscal confirmada')
         const { gravado, iva, exento } = calcularIVA(subtotal, producto.tasa_iva)
 
         if (producto.tasa_iva === 10) {
@@ -399,8 +373,8 @@ const crear = (req, res) => {
           iva_10, iva_5, descuento, total, monto_pagado, vuelto, orden_nro, pago_detalle, creado_en, caja_id, documento_fiscal
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
-        numero_factura,
-        config?.id  || null,
+        null,
+        null,
         cliente_id  || null,
         usuario_id,
         condicion_venta || 'contado',
@@ -416,7 +390,7 @@ const crear = (req, res) => {
         vuelto,
         orden_nro || null,
         tipo_pago === 'mixto' ? JSON.stringify(pago_detalle) : null,
-        fechaVenta, cajaAbierta.id, documento
+        fechaVenta, cajaAbierta.id, null
       )
 
       const venta_id = ventaResult.lastInsertRowid
@@ -453,7 +427,7 @@ const crear = (req, res) => {
       // 6. Si queda saldo fiado, actualizar deuda del cliente
       actualizarDeuda(db, cliente_id)
 
-      return { venta_id, numero_factura, total, vuelto, iva_10, iva_5 }
+      return { venta_id, numero_factura: null, total, vuelto, iva_10, iva_5 }
     })
 
     res.status(201).json({ mensaje: 'Venta registrada exitosamente', ...resultado })
@@ -576,4 +550,4 @@ const anular = (req, res) => {
   }
 }
 
-module.exports = { getAll, getById, getResumenHoy, crear, cobrar, anular, reembolsar, revertirCobro }
+module.exports = { asociarComprobante, getAll, getById, getResumenHoy, crear, cobrar, anular, reembolsar, revertirCobro }

@@ -221,7 +221,7 @@ function VentasTab({ cargando, setCargando, setErrorMsj }) {
             <table className="w-full text-sm">
               <thead className="bg-gray-50 text-gray-600 uppercase text-xs sticky top-0">
                 <tr>
-                  <th className="px-4 py-3 text-left">Factura</th>
+                  <th className="px-4 py-3 text-left">Venta / factura física</th>
                   <th className="px-4 py-3 text-left">Fecha</th>
                   <th className="px-4 py-3 text-left">Cliente</th>
                   <th className="px-4 py-3 text-center">Tipo pago</th>
@@ -235,7 +235,7 @@ function VentasTab({ cargando, setCargando, setErrorMsj }) {
                   const g = v.total - v.costo_total
                   return (
                     <tr key={v.id} className="hover:bg-gray-50">
-                      <td className="px-4 py-2.5 font-mono text-gray-600">{v.numero_factura}</td>
+                      <td className="px-4 py-2.5 font-mono text-gray-600">#{v.id}{v.numero_factura && <span className="block">{v.numero_factura}</span>}</td>
                       <td className="px-4 py-2.5 text-gray-600">{new Date(v.creado_en).toLocaleDateString('es-PY')}</td>
                       <td className="px-4 py-2.5">{v.cliente_nombre || 'Final'}</td>
                       <td className="px-4 py-2.5 text-center">

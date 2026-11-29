@@ -24,6 +24,7 @@ const entorno = {
   NODE_PATH: join(codigo, 'node_modules'),
   NODE_ENV: 'production',
   TZ: 'America/Asuncion',
+  ADAI_REGIMEN_DOCUMENTAL: 'preimpreso',
   JWT_SECRET: secreto,
   PORT: '0'
 }
@@ -115,7 +116,7 @@ after(async () => {
 })
 
 
-test('Edge: reposición sin perder la venta y cobro de fiado en móvil', { timeout: 30000 }, async () => {
+test('Edge: reposición, asociación de factura física y cobro de fiado en móvil', { timeout: 30000 }, async () => {
   const edge = process.env.ADAI_EDGE || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'
   const perfil = join(raiz, 'edge')
   const navegador = spawn(edge, [
@@ -246,6 +247,39 @@ test('Edge: reposición sin perder la venta y cobro de fiado en móvil', { timeo
     await esperarCondicion(() => evaluar("location.pathname.startsWith('/ventas/') && !location.pathname.endsWith('/nueva')"), 'No abrió el detalle')
     assert.equal(db.prepare('SELECT stock FROM productos WHERE id = ?').pluck().get(producto.id), 2)
     assert.equal(db.prepare('SELECT total FROM ventas').pluck().get(), 11900)
+
+    await ver('Sin factura física asociada.')
+    await api('/configuracion', { method: 'POST', status: 201, body: {
+      razon_social: 'Comercio sintético', ruc: '12345-6', timbrado: '76543210',
+      establecimiento: '002', punto_expedicion: '003', factura_desde: 42, factura_hasta: 45,
+      timbrado_inicio: '2000-01-01', timbrado_vencimiento: '2099-12-31'
+    } })
+    const [talonario] = await api('/configuracion/talonarios')
+    const movimientosAntes = db.prepare('SELECT COUNT(*) FROM movimientos_caja').pluck().get()
+    await click('Asociar factura física')
+    await escribir('dialog select', String(talonario.id))
+    await escribir('dialog input[inputmode="numeric"]', '44')
+    await ver('002-003-0000044')
+    const fechaVenta = db.prepare('SELECT substr(creado_en, 1, 10) FROM ventas').pluck().get()
+    assert.equal(await evaluar("document.querySelector('dialog input[type=date]').min"), fechaVenta)
+    await escribir('dialog input[type=date]', '2000-01-01')
+    await ver('La fecha debe estar dentro de la vigencia')
+    assert.equal(await evaluar("document.querySelector('dialog input[type=checkbox]').disabled"), true)
+    await escribir('dialog input[type=date]', fechaVenta)
+    assert.equal(await evaluar("document.querySelector('dialog button:not([type])').disabled"), true)
+    await evaluar("document.querySelector('dialog input[type=checkbox]').click()")
+    await click('Confirmar asociación', 'dialog')
+    await esperarCondicion(() => evaluar("!document.querySelector('dialog')"), 'No se cerró el formulario')
+    await ver('002-003-0000044')
+    await ver('Timbrado 76543210')
+    assert.equal(db.prepare('SELECT stock FROM productos WHERE id = ?').pluck().get(producto.id), 2)
+    assert.equal(db.prepare('SELECT COUNT(*) FROM ventas').pluck().get(), 1)
+    assert.equal(db.prepare('SELECT COUNT(*) FROM movimientos_caja').pluck().get(), movimientosAntes)
+    await navegar('/ventas')
+    await ver('002-003-0000044')
+    await navegar('/configuracion')
+    await ver('Historial de talonarios')
+    await ver('0000042 a 0000045')
 
     for (let i = 0; i < 2; i++) await api('/ventas', { method: 'POST', status: 201, body: {
       tipo_pago: 'fiado', cliente_id: cliente.id, items: [{ producto_id: producto.id, precio_unitario: 1000, cantidad: 1 }]

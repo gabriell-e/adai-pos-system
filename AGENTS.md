@@ -88,9 +88,9 @@ caja diaria, fiado, consumo propio, gastos, reportes Excel y respaldos.
 
 ## Finanzas y mantenimiento
 
-- Las ventas comerciales no emiten comprobantes fiscales. El registro
-  preimpreso requiere autorización del comercio, vigencia y rango de la serie.
-  Conservá la versión de configuración asociada a cada comprobante.
+- El número interno de venta y el número de la factura física son
+  independientes. Asociá únicamente el número efectivamente usado en
+  papel. Conservá la versión fiscal y el comprobante al anular la venta.
 - Los movimientos monetarios tienen sesión, medio, actor y referencia de
   negocio. Compensá un movimiento solo después de confirmar que se devolvió
   efectivamente el dinero. Los cierres nuevos se leen de la foto persistida.
