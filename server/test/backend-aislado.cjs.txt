@@ -1,0 +1,26 @@
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const net = require('node:net')
+const path = require('node:path')
+
+const directorio = path.join(__dirname, 'server')
+assert.equal(fs.realpathSync(process.cwd()), fs.realpathSync(directorio))
+assert.equal(fs.existsSync(path.join(directorio, '.env')), false)
+assert.equal(typeof process.send, 'function')
+
+require(path.join(directorio, 'node_modules', 'nodemailer')).createTransport = () => {
+  throw new Error('SMTP deshabilitado en pruebas')
+}
+
+const escuchar = net.Server.prototype.listen
+net.Server.prototype.listen = function (_puerto, callback) {
+  this.once('listening', () => process.send(this.address().port))
+  process.once('disconnect', () => this.close(() => {
+    const respaldo = require(path.join(directorio, 'services', 'backup.service'))
+    respaldo.detenerProgramacion()
+    const { db } = require(path.join(directorio, 'db'))
+    if (db.open) db.close()
+    process.exit()
+  }))
+  return escuchar.call(this, { port: 0, host: '127.0.0.1' }, callback)
+}

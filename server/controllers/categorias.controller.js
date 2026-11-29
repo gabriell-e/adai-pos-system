@@ -20,8 +20,8 @@ const getById = (req, res) => {
 }
 
 const create = (req, res) => {
-  const { nombre } = req.body
-  if (!nombre) return res.status(400).json({ error: 'El nombre es obligatorio' })
+  const { nombre } = req.body ?? {}
+  if (typeof nombre !== 'string' || !nombre.trim()) return res.status(400).json({ error: 'El nombre es obligatorio' })
 
   try {
     const result = db.prepare('INSERT INTO categorias (nombre) VALUES (?)').run(nombre.trim())
@@ -35,8 +35,8 @@ const create = (req, res) => {
 }
 
 const update = (req, res) => {
-  const { nombre } = req.body
-  if (!nombre) return res.status(400).json({ error: 'El nombre es obligatorio' })
+  const { nombre } = req.body ?? {}
+  if (typeof nombre !== 'string' || !nombre.trim()) return res.status(400).json({ error: 'El nombre es obligatorio' })
 
   try {
     const result = db.prepare('UPDATE categorias SET nombre = ? WHERE id = ?').run(nombre.trim(), req.params.id)

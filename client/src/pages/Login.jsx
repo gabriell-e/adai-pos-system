@@ -34,8 +34,10 @@ const Login = () => {
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Email</label>
+            <label className="block text-sm font-medium text-gray-700 mb-1" htmlFor="login-email">Email</label>
             <input
+              id="login-email"
+              autoComplete="username"
               type="email"
               value={form.email}
               onChange={e => setForm({ ...form, email: e.target.value })}
@@ -46,8 +48,10 @@ const Login = () => {
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Contraseña</label>
+            <label className="block text-sm font-medium text-gray-700 mb-1" htmlFor="login-password">Contraseña</label>
             <input
+              id="login-password"
+              autoComplete="current-password"
               type="password"
               value={form.password}
               onChange={e => setForm({ ...form, password: e.target.value })}
@@ -58,7 +62,7 @@ const Login = () => {
           </div>
 
           {error && (
-            <p className="text-red-500 text-sm bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+            <p role="alert" className="text-red-500 text-sm bg-red-50 border border-red-200 rounded-lg px-3 py-2">
               {error}
             </p>
           )}

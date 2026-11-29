@@ -1,3 +1,6 @@
+import { formatoCantidad } from '../../utils/presentaciones'
+import CobrarFiado from '../../components/CobrarFiado'
+import useOperacion from '../../api/useOperacion'
 import { useState, useEffect } from 'react'
 import { useParams, useNavigate, Link } from 'react-router-dom'
 import api from '../../api/axios'
@@ -6,6 +9,7 @@ import { useAuth } from '../../context/AuthContext'
 const formatGs = n => `Gs. ${Number(n).toLocaleString('es-PY')}`
 
 const DetalleVenta = () => {
+  const operar = useOperacion()
   const { id }    = useParams()
   const navigate  = useNavigate()
   const { usuario } = useAuth()
@@ -18,25 +22,28 @@ const DetalleVenta = () => {
       .then(res => setVenta(res.data))
       .catch(() => navigate('/ventas'))
       .finally(() => setCargando(false))
-  }, [id])
+  }, [id, navigate])
 
   const anular = async () => {
-    if (!confirm('¿Anular esta venta? Se revertirá el stock.')) return
+    if (!confirm('¿Anular esta venta y revertir el stock? Si hubo devolución de dinero, registrala después.')) return
     try {
       await api.patch(`/ventas/${id}/anular`)
-      setVenta(prev => ({ ...prev, estado: 'anulada' }))
+      await recargar()
     } catch (err) {
       alert(err.response?.data?.error || 'Error al anular')
     }
   }
 
-  const cobrarFiado = async () => {
-    if (!confirm('¿Marcar esta venta fiada como cobrada?')) return
+  const recargar = () => api.get(`/ventas/${id}`).then(({ data }) => setVenta(data))
+    .catch(() => alert('No se pudo actualizar el detalle'))
+
+  const devolver = async (ruta) => {
+    if (!confirm('¿Confirmás que se devolvió el dinero por el medio original?')) return
     try {
-      await api.patch(`/ventas/${id}/cobrar`)
-      setVenta(prev => ({ ...prev, fiado_pagada: 1, cobrado_en: new Date().toISOString() }))
+      await operar('POST', ruta, { confirmado: true })
+      await recargar()
     } catch (err) {
-      alert(err.response?.data?.error || 'Error al cobrar')
+      alert(err.response?.data?.error || 'No se pudo registrar la devolución')
     }
   }
 
@@ -56,7 +63,7 @@ const DetalleVenta = () => {
         <div>
           <div className="flex items-center gap-3">
             <h1 className="text-2xl font-bold text-gray-800">
-              Factura {venta.numero_factura || `#${venta.id}`}
+              {venta.numero_factura ? `Comprobante registrado ${venta.numero_factura}` : `Venta #${venta.id}`}
             </h1>
             <span className={`
               px-2 py-0.5 rounded-full text-xs font-medium
@@ -78,24 +85,30 @@ const DetalleVenta = () => {
           </Link>
           {venta.estado === 'completada' && (
             <>
-              {esAdmin && venta.tipo_pago === 'fiado' && !venta.fiado_pagada && (
-                <button
-                  onClick={cobrarFiado}
-                  className="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors"
-                >
-                  Cobrar fiado
-                </button>
-              )}
-              <button
-                onClick={anular}
-                className="border border-red-300 text-red-600 hover:bg-red-50 px-4 py-2 rounded-lg text-sm font-medium transition-colors"
-              >
-                Anular
-              </button>
+              {venta.saldo_pendiente > 0 && <CobrarFiado ruta={`/ventas/${id}/cobrar`}
+                saldo={venta.saldo_pendiente} onCobrado={recargar} />}
+              {esAdmin && <button onClick={anular}
+                className="border border-red-300 text-red-600 hover:bg-red-50 px-4 py-2 rounded-lg text-sm font-medium">
+                Anular venta
+              </button>}
             </>
           )}
         </div>
       </div>
+
+      {esAdmin && venta.reembolso_pendiente && (
+        <button className="mb-3 text-sm text-red-700" onClick={() => devolver(`/ventas/${id}/reembolsar`)}>
+          Registrar devolución efectiva
+        </button>
+      )}
+      {venta.cobros?.length > 0 && <div className="bg-white rounded-xl p-4 mb-4 space-y-2">
+        <h2 className="font-medium">Cobros de fiado</h2>
+        {venta.cobros.map(c => <div key={c.id} className="flex gap-3 text-sm">
+          <span>{formatGs(c.monto)} · {c.medio} · {c.creado_en}</span>
+          {c.compensado ? <span>Devuelto</span> : venta.estado === 'completada' && <button
+            className="text-red-700" onClick={() => devolver(`/ventas/${id}/cobros/${c.id}/revertir`)}>Registrar devolución</button>}
+        </div>)}
+      </div>}
 
       {/* Info general */}
       <div className="bg-white rounded-xl shadow-sm p-5 mb-4 grid grid-cols-2 gap-4 text-sm">
@@ -147,7 +160,12 @@ const DetalleVenta = () => {
               <tr key={item.id}>
                 <td className="px-4 py-3">
                   <p className="font-medium text-gray-800">{item.producto_nombre}</p>
-                  <p className="text-xs text-gray-400">IVA {item.tasa_iva}%</p>
+                  <p className="text-xs text-gray-600">
+                    {item.presentacion_nombre && item.presentacion_nombre + ' · '}IVA {item.tasa_iva}%
+                  </p>
+                  {item.cantidad_base != null && <p className="text-xs text-gray-600">
+                    Descontado del stock: {formatoCantidad(item.cantidad_base)}
+                  </p>}
                 </td>
                 <td className="px-4 py-3 text-center text-gray-600">{item.cantidad}</td>
                 <td className="px-4 py-3 text-right text-gray-600">{formatGs(item.precio_unitario)}</td>

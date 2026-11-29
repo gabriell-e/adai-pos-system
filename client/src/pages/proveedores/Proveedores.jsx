@@ -44,16 +44,11 @@ const Proveedores = () => {
 
   const { form, errores, handleChange, validar, resetear } = useFormValidacion(valoresIniciales, reglas)
 
-  const cargarDatos = async () => {
-    try {
-      const { data } = await api.get('/proveedores')
-      setProveedores(data)
-    } catch (err) {
-      setErrorApi('Error al cargar proveedores')
-    } finally {
-      setCargando(false)
-    }
-  }
+  const cargarDatos = () => api.get('/proveedores').then(({ data }) => {
+    setProveedores(data)
+  }).catch(() => {
+    setErrorApi('Error al cargar proveedores')
+  }).finally(() => setCargando(false))
 
   useEffect(() => { cargarDatos() }, [])
 

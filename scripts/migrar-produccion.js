@@ -2,14 +2,19 @@ const Database = require('../server/node_modules/better-sqlite3')
 const path = require('path')
 const fs = require('fs')
 
-const srcPath = process.argv[2] || path.join(__dirname, '..', 'adai.db')
-const bakPath = srcPath + '.bak'
+const { randomUUID } = require('node:crypto')
 
-// Backup antes de tocar nada
-fs.copyFileSync(srcPath, bakPath)
-console.log('Backup creado:', bakPath)
+const srcPath = process.argv[2]
+if (!srcPath) {
+  console.error('Uso: node scripts/migrar-produccion.js <ruta a la base existente>')
+  process.exit(1)
+}
 
-const db = new Database(srcPath)
+const directorioDb = path.dirname(fs.realpathSync(srcPath))
+require('../server/utils/instancia.unica')(directorioDb)
+if (fs.existsSync(path.join(directorioDb, 'recuperacion-activa')))
+  throw new Error('Completá la recuperación de ADAI antes de migrar')
+const db = new Database(srcPath, { fileMustExist: true })
 db.pragma('foreign_keys = ON')
 
 const existe = (nombre) => {
@@ -128,15 +133,28 @@ const migrar = db.transaction(() => {
   console.log('\nMigracion completada sin perdida de datos')
 })
 
-try {
-  migrar()
-} catch (err) {
-  console.error('\nERROR durante la migracion:', err.message)
-  console.error('Restaurando backup...')
-  db.close()
-  fs.copyFileSync(bakPath, srcPath)
-  console.error('Backup restaurado. BD sin cambios.')
-  process.exit(1)
-} finally {
-  db.close()
+async function ejecutar() {
+  const bakPath = path.resolve(srcPath) + '.' + randomUUID() + '.db.bak'
+  const temporal = bakPath.slice(0, -7) + '.incompleto.db.bak'
+  try {
+    await db.backup(temporal)
+    const respaldo = new Database(temporal, { readonly: true, fileMustExist: true })
+    try {
+      if (respaldo.pragma('integrity_check', { simple: true }) !== 'ok')
+        throw new Error('El respaldo de la migración no pasó la verificación SQLite')
+    } finally {
+      respaldo.close()
+    }
+    fs.renameSync(temporal, bakPath)
+    console.log('Backup creado:', bakPath)
+    migrar.immediate()
+  } finally {
+    db.close()
+    if (fs.existsSync(temporal)) fs.unlinkSync(temporal)
+  }
 }
+
+ejecutar().catch(err => {
+  console.error('ERROR durante el respaldo o la migración:', err.message)
+  process.exitCode = 1
+})

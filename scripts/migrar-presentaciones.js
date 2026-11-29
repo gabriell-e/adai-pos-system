@@ -1,8 +1,13 @@
-const Database = require('better-sqlite3')
+const Database = require('../server/node_modules/better-sqlite3')
 const path = require('path')
+const fs = require('node:fs')
 
 const dbPath = process.argv[2] || path.join(__dirname, '..', 'server', 'adai.db')
-const db = new Database(dbPath)
+const directorioDb = path.dirname(fs.realpathSync(dbPath))
+require('../server/utils/instancia.unica')(directorioDb)
+if (fs.existsSync(path.join(directorioDb, 'recuperacion-activa')))
+  throw new Error('Completá la recuperación de ADAI antes de migrar')
+const db = new Database(dbPath, { fileMustExist: true })
 
 db.pragma('foreign_keys = ON')
 
@@ -45,10 +50,10 @@ const migrar = db.transaction(() => {
 })
 
 try {
-  migrar()
+  migrar.immediate()
 } catch (err) {
   console.error('Error durante la migracion:', err.message)
-  process.exit(1)
+  process.exitCode = 1
 } finally {
   db.close()
 }

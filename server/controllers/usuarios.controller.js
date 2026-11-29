@@ -1,14 +1,17 @@
 const { db } = require('../db')
 const bcrypt = require('bcryptjs')
 const jwt = require('jsonwebtoken')
+const { permisos, puedeVerPropio } = require('../utils/permisos')
 const { ahora } = require('../utils/fecha')
 
-const JWT_SECRET = process.env.JWT_SECRET || 'adai_secret_dev'
+const JWT_SECRET = process.env.JWT_SECRET
+const passwordValida = password => typeof password === 'string'
+  && password.length >= 6 && !bcrypt.truncates(password)
 
 // ─── LOGIN ───────────────────────────────────────────────────────────────────
 const login = (req, res) => {
   const { email, password } = req.body
-  if (!email || !password)
+  if (typeof email !== 'string' || !email || typeof password !== 'string' || !password || bcrypt.truncates(password))
     return res.status(400).json({ error: 'Email y contraseña son obligatorios' })
 
   try {
@@ -21,7 +24,7 @@ const login = (req, res) => {
       return res.status(401).json({ error: 'Credenciales incorrectas' })
 
     const token = jwt.sign(
-      { id: usuario.id, nombre: usuario.nombre, rol: usuario.rol },
+      { id: usuario.id, epoca: db.prepare('SELECT epoca FROM identidad_sesion WHERE id = 1').pluck().get() },
       JWT_SECRET,
       { expiresIn: '12h' }
     )
@@ -32,7 +35,8 @@ const login = (req, res) => {
         id:     usuario.id,
         nombre: usuario.nombre,
         email:  usuario.email,
-        rol:    usuario.rol
+        rol:    usuario.rol,
+        permisos: permisos(usuario)
       }
     })
   } catch (err) {
@@ -58,7 +62,7 @@ const getById = (req, res) => {
     const usuario = db.prepare(
       'SELECT id, nombre, email, rol, activo, creado_en FROM usuarios WHERE id = ?'
     ).get(req.params.id)
-    if (!usuario) return res.status(404).json({ error: 'Usuario no encontrado' })
+    if (!usuario || !puedeVerPropio(req.usuario, { usuario_id: usuario.id })) return res.status(404).json({ error: 'Usuario no encontrado' })
     res.json(usuario)
   } catch (err) {
     res.status(500).json({ error: err.message })
@@ -71,8 +75,8 @@ const create = (req, res) => {
   if (!nombre)   return res.status(400).json({ error: 'El nombre es obligatorio' })
   if (!email)    return res.status(400).json({ error: 'El email es obligatorio' })
   if (!password) return res.status(400).json({ error: 'La contraseña es obligatoria' })
-  if (password.length < 6)
-    return res.status(400).json({ error: 'La contraseña debe tener al menos 6 caracteres' })
+  if (!passwordValida(password))
+    return res.status(400).json({ error: 'La contraseña debe tener al menos 6 caracteres y como máximo 72 bytes' })
 
   try {
     const password_hash = bcrypt.hashSync(password, 10)
@@ -115,18 +119,20 @@ const update = (req, res) => {
 
 // ─── CAMBIAR CONTRASEÑA ──────────────────────────────────────────────────────
 const changePassword = (req, res) => {
-  const { password_actual, password_nuevo } = req.body
-  if (!password_actual || !password_nuevo)
+  if (req.usuario.rol !== 'admin' && req.usuario.id !== Number(req.params.id))
+    return res.status(403).json({ error: 'Solo podés cambiar tu propia contraseña' })
+  const { password_actual, password_nuevo } = req.body ?? {}
+  if (typeof password_actual !== 'string' || !password_actual || !password_nuevo)
     return res.status(400).json({ error: 'Ambas contraseñas son obligatorias' })
-  if (password_nuevo.length < 6)
-    return res.status(400).json({ error: 'La nueva contraseña debe tener al menos 6 caracteres' })
+  if (!passwordValida(password_nuevo))
+    return res.status(400).json({ error: 'La nueva contraseña debe tener al menos 6 caracteres y como máximo 72 bytes' })
 
   try {
     const usuario = db.prepare('SELECT * FROM usuarios WHERE id = ?').get(req.params.id)
     if (!usuario) return res.status(404).json({ error: 'Usuario no encontrado' })
 
     const valido = bcrypt.compareSync(password_actual, usuario.password_hash)
-    if (!valido) return res.status(401).json({ error: 'Contraseña actual incorrecta' })
+    if (!valido) return res.status(400).json({ error: 'Contraseña actual incorrecta' })
 
     const password_hash = bcrypt.hashSync(password_nuevo, 10)
     db.prepare('UPDATE usuarios SET password_hash = ? WHERE id = ?')

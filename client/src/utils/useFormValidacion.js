@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { tienePeligrosos } from './validar'
 
 const useFormValidacion = (valoresIniciales, reglas) => {
@@ -45,10 +45,10 @@ const useFormValidacion = (valoresIniciales, reglas) => {
     return Object.keys(nuevosErrores).length === 0
   }
 
-  const resetear = (nuevosValores = valoresIniciales) => {
+  const resetear = useCallback((nuevosValores = valoresIniciales) => {
     setForm(nuevosValores)
     setErrores({})
-  }
+  }, [valoresIniciales])
 
   return { form, errores, handleChange, validar, resetear }
 }

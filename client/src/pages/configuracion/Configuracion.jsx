@@ -12,6 +12,7 @@ const valoresIniciales = {
   timbrado_inicio:      '',
   timbrado_vencimiento: '',
   factura_desde:        '1',
+  factura_hasta:        '',
   punto_expedicion:     '001',
   establecimiento:      '001'
 }
@@ -31,6 +32,7 @@ const reglas = {
 
 const Configuracion = () => {
   const [cargando, setCargando]   = useState(true)
+  const [autorizacion, setAutorizacion] = useState(null)
   const [guardando, setGuardando] = useState(false)
   const [exito, setExito]         = useState(false)
   const [errorApi, setErrorApi]   = useState('')
@@ -42,6 +44,7 @@ const Configuracion = () => {
     api.get('/configuracion')
       .then(res => {
         const c = res.data
+        setAutorizacion(c)
         resetear({
           razon_social:         c.razon_social         || '',
           ruc:                  c.ruc                  || '',
@@ -51,13 +54,14 @@ const Configuracion = () => {
           timbrado_inicio:      c.timbrado_inicio?.slice(0, 10) || '',
           timbrado_vencimiento: c.timbrado_vencimiento?.slice(0, 10) || '',
           factura_desde:        String(c.factura_desde  ?? 1),
+          factura_hasta:        c.factura_hasta == null ? '' : String(c.factura_hasta),
           punto_expedicion:     c.punto_expedicion      || '001',
           establecimiento:      c.establecimiento       || '001'
         })
       })
-      .catch(() => {}) // Si no existe config aún, formulario vacío
+      .catch(err => { if (err.response?.status !== 404) setErrorApi('No se pudo cargar la configuración') }) // Si no existe config aún, formulario vacío
       .finally(() => setCargando(false))
-  }, [])
+  }, [resetear])
 
   const handleSubmit = async (e) => {
     e.preventDefault()
@@ -75,10 +79,12 @@ const Configuracion = () => {
         timbrado:             form.timbrado.trim(),
         timbrado_inicio:      form.timbrado_inicio,
         timbrado_vencimiento: form.timbrado_vencimiento || null,
-        factura_desde:        Number(form.factura_desde) || 1,
+        factura_desde:        Number(form.factura_desde),
+        factura_hasta:        form.factura_hasta ? Number(form.factura_hasta) : null,
         punto_expedicion:     form.punto_expedicion || '001',
         establecimiento:      form.establecimiento  || '001'
       })
+      setAutorizacion({ ...form })
       setExito(true)
       setTimeout(() => setExito(false), 3000)
     } catch (err) {
@@ -252,6 +258,8 @@ const Configuracion = () => {
             <input
               type="number"
               value={form.factura_desde}
+              readOnly={autorizacion && autorizacion.timbrado === form.timbrado && autorizacion.establecimiento === form.establecimiento && autorizacion.punto_expedicion === form.punto_expedicion}
+              max={9999999}
               onChange={e => handleChange('factura_desde', e.target.value)}
               className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
               min="1"
@@ -261,6 +269,13 @@ const Configuracion = () => {
             </p>
           </div>
         </div>
+
+        <label className="block text-sm">
+          Último número autorizado
+          <input type="number" min="1" max="9999999" step="1" value={form.factura_hasta}
+            onChange={e => handleChange('factura_hasta', e.target.value)}
+            className="block border border-gray-300 rounded-lg px-3 py-2" />
+        </label>
 
         {errorApi && (
           <p className="text-red-500 text-sm bg-red-50 border border-red-200 rounded-lg px-3 py-2">

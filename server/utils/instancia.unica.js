@@ -1,51 +1,42 @@
-const fs   = require('fs')
-const path = require('path')
+const fs = require('node:fs')
+const path = require('node:path')
+const Database = require('better-sqlite3')
 
-const LOCK = path.join(__dirname, '..', 'adai.lock')
-
-const vigente = pid => {
+const adquirirInstancia = directorio => {
+  const reserva = new Database(path.join(directorio, 'adai-instancia.sqlite'), { timeout: 0 })
   try {
-    process.kill(pid, 0)
-    return true
-  } catch (e) {
-    return e.code === 'EPERM'
-  }
-}
-
-const liberar = () => {
-  try {
-    const actual = JSON.parse(fs.readFileSync(LOCK, 'utf8'))
-    if (actual.pid === process.pid) fs.unlinkSync(LOCK)
-  } catch (_) {}
-}
-
-// La base está en modo WAL y dos procesos abriendo el mismo archivo a la vez
-// la dejan corrupta. Este control frena el segundo antes de tocar la base.
-module.exports = function instanciaUnica() {
-  if (fs.existsSync(LOCK)) {
-    let anterior = null
-    try { anterior = JSON.parse(fs.readFileSync(LOCK, 'utf8')) } catch (_) {}
-
-    if (anterior?.pid && anterior.pid !== process.pid && vigente(anterior.pid)) {
-      console.error('')
-      console.error('❌ ADAI POS YA ESTÁ CORRIENDO')
-      console.error('')
-      console.error(`   Otro proceso (PID ${anterior.pid}) tiene la base de datos abierta.`)
-      console.error(`   Arrancó ${anterior.iniciado || 'en este/u otro momento'}.`)
-      console.error('')
-      console.error('   Si abrís dos servidores a la vez la base se daña.')
-      console.error('   Cerrá el otro servidor y volvé a iniciar, o usá Ctrl+C en esa ventana.')
-      console.error('')
-      process.exit(1)
+    // La reserva vive en un archivo distinto de la base operativa. El SO
+    // libera el bloqueo de SQLite incluso si el proceso termina abruptamente.
+    reserva.exec('BEGIN EXCLUSIVE')
+    const anterior = path.join(directorio, 'adai.lock')
+    if (fs.existsSync(anterior)) {
+      const { pid } = JSON.parse(fs.readFileSync(anterior, 'utf8'))
+      if (Number.isSafeInteger(pid) && pid > 0 && pid !== process.pid) {
+        let vivo = true
+        try { process.kill(pid, 0) } catch (err) {
+          if (err.code === 'ESRCH') vivo = false
+          else if (err.code !== 'EPERM') throw err
+        }
+        if (vivo) throw new Error('Hay una instancia anterior activa o un PID heredado reutilizado')
+      }
     }
+    return reserva
+  } catch (err) {
+    reserva.close()
+    throw err
   }
-
-  fs.writeFileSync(LOCK, JSON.stringify({
-    pid: process.pid,
-    iniciado: new Date().toLocaleString('es-PY')
-  }))
-
-  process.on('exit', liberar)
-  process.on('SIGINT', () => { liberar(); process.exit(0) })
-  process.on('SIGTERM', () => { liberar(); process.exit(0) })
 }
+
+module.exports = function instanciaUnica(directorio = path.join(__dirname, '..')) {
+  let reserva
+  try { reserva = adquirirInstancia(directorio) } catch (err) {
+    console.error('ADAI POS YA ESTÁ CORRIENDO o el bloqueo requiere revisión:', err.message)
+    process.exit(1)
+  }
+  process.once('exit', () => reserva.close())
+  process.once('SIGINT', () => process.exit(0))
+  process.once('SIGTERM', () => process.exit(0))
+  return reserva
+}
+
+module.exports.adquirirInstancia = adquirirInstancia

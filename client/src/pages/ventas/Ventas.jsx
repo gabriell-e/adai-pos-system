@@ -1,7 +1,7 @@
+import CobrarFiado from '../../components/CobrarFiado'
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { Link } from 'react-router-dom'
 import api from '../../api/axios'
-import { useAuth } from '../../context/AuthContext'
 
 const formatGs    = n  => `Gs. ${Number(n).toLocaleString('es-PY')}`
 const formatFecha = f  => new Date(f).toLocaleString('es-PY', { dateStyle: 'short', timeStyle: 'short' })
@@ -14,13 +14,13 @@ const cargarFiltros = () => {
   try {
     const guardado = sessionStorage.getItem(STORAGE_KEY)
     if (guardado) return JSON.parse(guardado)
-  } catch (_) {}
+  } catch {
+    // La sesión puede no tener filtros válidos guardados.
+  }
   return { busqueda: '', filtroTipo: 'todos', filtroEstado: 'todos', filtroFiado: 'todos' }
 }
 
 const Ventas = () => {
-  const { usuario } = useAuth()
-  const esAdmin = usuario?.rol === 'admin'
 
   const [ventas, setVentas]         = useState([])
   const [cargando, setCargando]     = useState(true)
@@ -49,12 +49,12 @@ const Ventas = () => {
     return p
   }, [busqueda, filtroTipo, filtroEstado, filtroFiado])
 
-  const cargarPagina = async (pag, { reemplazar }) => {
+  const solicitarPagina = useCallback(async function solicitar(pag, params, { reemplazar }) {
     // Si ya hay una petición en vuelo, no se pierde la nueva: se guarda
     // y se corre apenas termine la otra. Antes se descartaba y el usuario
     // quedaba viendo resultados de un filtro que ya había cambiado.
     if (pedidoEnCurso.current) {
-      pendienteRef.current = { pag, reemplazar }
+      if (reemplazar || !pendienteRef.current?.reemplazar) pendienteRef.current = { pag, params, reemplazar }
       return
     }
     pedidoEnCurso.current = true
@@ -63,8 +63,9 @@ const Ventas = () => {
     else setCargandoMas(true)
 
     try {
-      const { data } = await api.get('/ventas', { params: construirParams(pag) })
+      const { data } = await api.get('/ventas', { params })
 
+      if (pendienteRef.current?.reemplazar) return
       setVentas(prev => reemplazar ? data.ventas : [...prev, ...data.ventas])
       setMeta({
         total: data.total,
@@ -83,10 +84,12 @@ const Ventas = () => {
       const pendiente = pendienteRef.current
       if (pendiente) {
         pendienteRef.current = null
-        cargarPagina(pendiente.pag, { reemplazar: pendiente.reemplazar })
+        solicitar(pendiente.pag, pendiente.params, { reemplazar: pendiente.reemplazar })
       }
     }
-  }
+  }, [])
+
+  const cargarPagina = useCallback((pag, opciones) => solicitarPagina(pag, construirParams(pag), opciones), [construirParams, solicitarPagina])
 
   // Guardar filtros para sobrevivir la navegación al detalle
   useEffect(() => {
@@ -104,7 +107,7 @@ const Ventas = () => {
     const espera = cambioTexto ? 350 : 0
     const t = setTimeout(() => cargarPagina(1, { reemplazar: true }), espera)
     return () => clearTimeout(t)
-  }, [construirParams])
+  }, [busqueda, cargarPagina])
 
   // Scroll infinito
   useEffect(() => {
@@ -116,18 +119,7 @@ const Ventas = () => {
     }, { rootMargin: '300px' })
     obs.observe(sentinelRef.current)
     return () => obs.disconnect()
-  }, [hayMas, cargando, cargandoMas, pagina])
-
-  const cobrarFiado = async (venta) => {
-    const confirmText = `Cobrar venta fiada?\n\nCliente: ${venta.cliente_nombre || 'Sin cliente'}\nMonto: ${formatGs(venta.total)}\n\n¿Confirmar cobro?`
-    if (!confirm(confirmText)) return
-    try {
-      await api.patch(`/ventas/${venta.id}/cobrar`)
-      cargarPagina(1, { reemplazar: true })
-    } catch (err) {
-      alert(err.response?.data?.error || 'Error al cobrar')
-    }
-  }
+  }, [hayMas, cargando, cargandoMas, pagina, cargarPagina])
 
   const badgePago = (v) => {
     if (v.tipo_pago === 'fiado') {
@@ -251,10 +243,9 @@ const Ventas = () => {
                   <td className="px-4 py-3 text-center">
                     <div className="flex justify-center gap-2">
                       <Link to={`/ventas/${v.id}`} className="text-xs text-blue-600 hover:text-blue-800 font-medium">Ver</Link>
-                      {esAdmin && v.tipo_pago === 'fiado' && !v.fiado_pagada && v.estado === 'completada' && (
-                        <button onClick={() => cobrarFiado(v)} className="text-xs text-emerald-600 hover:text-emerald-800 font-medium">
-                          Cobrar
-                        </button>
+                      {v.saldo_pendiente > 0 && v.estado === 'completada' && (
+                        <CobrarFiado ruta={`/ventas/${v.id}/cobrar`} saldo={v.saldo_pendiente}
+                          onCobrado={() => cargarPagina(1, { reemplazar: true })} />
                       )}
                     </div>
                   </td>

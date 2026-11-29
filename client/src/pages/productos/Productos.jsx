@@ -1,4 +1,5 @@
-import { useState, useEffect } from 'react'
+import { completas, stockCompartido, unidadInventario } from '../../utils/presentaciones'
+import { useState, useEffect, useCallback } from 'react'
 import api from '../../api/axios'
 import { useAuth } from '../../context/AuthContext'
 import { buscarProductos } from '../../utils/buscar'
@@ -35,22 +36,17 @@ const Productos = () => {
   })
   const [errorPres, setErrorPres]       = useState('')
 
-  const cargarDatos = async () => {
-    try {
-      const [prodRes, catRes] = await Promise.all([
-        api.get('/productos'),
-        api.get('/categorias')
-      ])
-      setProductos(prodRes.data)
-      setCategorias(catRes.data)
-    } catch (err) {
-      setError('Error al cargar datos')
-    } finally {
-      setCargando(false)
-    }
-  }
+  const cargarDatos = useCallback(() => Promise.all([
+    api.get('/productos'),
+    esAdmin ? api.get('/categorias') : Promise.resolve({ data: [] })
+  ]).then(([prodRes, catRes]) => {
+    setProductos(prodRes.data)
+    setCategorias(catRes.data)
+  }).catch(() => {
+    setError('Error al cargar datos')
+  }).finally(() => setCargando(false)), [esAdmin])
 
-  useEffect(() => { cargarDatos() }, [])
+  useEffect(() => { cargarDatos() }, [cargarDatos])
 
   const abrirModal = (producto = null) => {
     if (producto) {
@@ -99,13 +95,19 @@ const Productos = () => {
         tasa_iva:      Number(form.tasa_iva),
         unidad:        form.unidad || 'unidad'
         }
+        const continuar = e.nativeEvent.submitter?.value === 'presentaciones'
+        let producto = editando
         if (editando) {
-        await api.put(`/productos/${editando.id}`, payload)
+          if (payload.stock === editando.stock) delete payload.stock
+          else payload.stock_esperado = editando.stock
+          await api.put('/productos/' + editando.id, payload)
         } else {
-        await api.post('/productos', payload)
+          const { data } = await api.post('/productos', payload)
+          producto = { ...payload, ...data }
         }
         await cargarDatos()
         cerrarModal()
+        if (continuar && producto?.id) await abrirModalPres(producto)
     } catch (err) {
         setError(err.response?.data?.error || 'Error al guardar')
     }
@@ -281,9 +283,9 @@ const Productos = () => {
             <tr>
               <th className="px-4 py-3 text-left">Producto</th>
               <th className="px-4 py-3 text-left">Categoría</th>
-              <th className="px-4 py-3 text-right">P. Compra</th>
+              {esAdmin && <th className="px-4 py-3 text-right">P. Compra</th>}
               <th className="px-4 py-3 text-right">P. Venta</th>
-              <th className="px-4 py-3 text-right">Margen</th>
+              {esAdmin && <th className="px-4 py-3 text-right">Margen</th>}
               <th className="px-4 py-3 text-center">Stock</th>
               <th className="px-4 py-3 text-center">IVA</th>
               <th className="px-4 py-3 text-center">Estado</th>
@@ -293,7 +295,7 @@ const Productos = () => {
           <tbody className="divide-y divide-gray-100">
             {productosFiltrados.length === 0 ? (
               <tr>
-                <td colSpan={8} className="px-4 py-8 text-center text-gray-400">
+                <td colSpan={esAdmin ? 8 : 6} className="px-4 py-8 text-center text-gray-400">
                   No se encontraron productos
                 </td>
               </tr>
@@ -308,9 +310,9 @@ const Productos = () => {
                 <td className="px-4 py-3 text-gray-600">
                   {p.categoria_nombre || <span className="text-gray-300">—</span>}
                 </td>
-                <td className="px-4 py-3 text-right text-gray-600">{formatGs(p.precio_compra)}</td>
+                {esAdmin && <td className="px-4 py-3 text-right text-gray-600">{formatGs(p.precio_compra)}</td>}
                 <td className="px-4 py-3 text-right font-medium text-gray-800">{formatGs(p.precio_venta)}</td>
-                <td className="px-4 py-3 text-right">
+                {esAdmin && <td className="px-4 py-3 text-right">
                   {p.precio_compra > 0 ? (
                     <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${
                       ((p.precio_venta - p.precio_compra) / p.precio_compra * 100) >= 20
@@ -324,7 +326,7 @@ const Productos = () => {
                   ) : (
                     <span className="text-xs text-gray-300">—</span>
                   )}
-                </td>
+                </td>}
                 <td className="px-4 py-3 text-center">
                   <span className={`
                     inline-block px-2 py-0.5 rounded-full text-xs font-medium
@@ -332,7 +334,7 @@ const Productos = () => {
                       ? 'bg-red-100 text-red-700'
                       : 'bg-emerald-100 text-emerald-700'}
                   `}>
-                    {p.stock}
+                    {stockCompartido(p.stock, p)}
                   </span>
                 </td>
                 <td className="px-4 py-3 text-center text-gray-600">{p.tasa_iva}%</td>
@@ -400,7 +402,7 @@ const Productos = () => {
                 </div>
 
                 <div className="col-span-2">
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Código de barras</label>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Código de barras individual</label>
                   <input
                     type="text"
                     value={form.codigo_barras}
@@ -410,7 +412,7 @@ const Productos = () => {
                 </div>
 
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Precio compra *</label>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Costo por unidad de inventario *</label>
                   <input
                     type="text"
                     inputMode="decimal"
@@ -422,7 +424,7 @@ const Productos = () => {
                 </div>
 
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Precio venta *</label>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Precio individual *</label>
                   <input
                     type="text"
                     inputMode="decimal"
@@ -434,7 +436,7 @@ const Productos = () => {
                 </div>
 
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Stock inicial</label>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">{editando ? 'Stock contado' : 'Stock inicial'}</label>
                   <input
                     type="text"
                     inputMode="decimal"
@@ -456,7 +458,7 @@ const Productos = () => {
                 </div>
 
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Unidad de venta</label>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Cómo se cuenta el stock</label>
                   <select
                     value={form.unidad}
                     onChange={e => setForm({ ...form, unidad: e.target.value })}
@@ -503,7 +505,7 @@ const Productos = () => {
                 </p>
               )}
 
-              <div className="flex justify-end gap-3 pt-2">
+              <div className="flex flex-wrap justify-end gap-3 pt-2">
                 <button
                   type="button"
                   onClick={cerrarModal}
@@ -517,6 +519,12 @@ const Productos = () => {
                 >
                   {editando ? 'Guardar cambios' : 'Crear producto'}
                 </button>
+                {!editando && (
+                  <button type="submit" value="presentaciones"
+                    className="px-4 py-2 border border-emerald-600 text-emerald-800 text-sm font-medium rounded-lg">
+                    Crear y configurar presentaciones
+                  </button>
+                )}
               </div>
 
             </form>
@@ -537,6 +545,11 @@ const Productos = () => {
             </div>
 
             <div className="px-6 py-4 space-y-4">
+
+              <p className="rounded-lg bg-gray-50 px-3 py-2 text-sm text-gray-700">
+                Stock compartido: <strong>{stockCompartido(productoPres.stock, productoPres)}</strong>.
+                Las equivalencias salen de ese mismo stock.
+              </p>
 
               {/* Lista de presentaciones */}
               {presentaciones.length === 0 ? (
@@ -562,7 +575,8 @@ const Productos = () => {
                             )}
                           </div>
                           <div className="text-sm text-gray-500 mt-1 space-y-0.5">
-                            <p>1 {pres.nombre} = {pres.unidades_por_paquete} {productoPres.unidad || 'unidad'}{pres.unidades_por_paquete !== 1 ? 'es' : ''}</p>
+                            <p>1 {pres.nombre} = {stockCompartido(pres.unidades_por_paquete, productoPres)}</p>
+                            <p className="text-gray-600">Equivalencia disponible: {completas(productoPres.stock, pres)} en esta presentación</p>
                             <p>Venta: {formatGs(pres.precio_venta)} · Compra: {formatGs(pres.precio_compra)}</p>
                             {pres.codigo_barras && <p className="font-mono text-xs">Código: {pres.codigo_barras}</p>}
                           </div>
@@ -593,6 +607,15 @@ const Productos = () => {
                   {editandoPres ? 'Editar presentación' : 'Nueva presentación'}
                 </h3>
                 <form onSubmit={handleSubmitPres} className="space-y-3">
+                  {!editandoPres && (
+                    <div className="flex flex-wrap gap-2">
+                      {['Individual', 'Paquete', 'Caja'].map(nombre => (
+                        <button key={nombre} type="button"
+                          onClick={() => setFormPres({ ...formPres, nombre, unidades_por_paquete: nombre === 'Individual' ? '1' : '' })}
+                          className="rounded border border-gray-300 px-2 py-1 text-sm hover:bg-gray-50">{nombre}</button>
+                      ))}
+                    </div>
+                  )}
                   <div className="grid grid-cols-2 gap-3">
                     <div className="col-span-2">
                       <label className="block text-sm font-medium text-gray-700 mb-1">Nombre *</label>
@@ -600,13 +623,13 @@ const Productos = () => {
                         type="text"
                         value={formPres.nombre}
                         onChange={e => setFormPres({ ...formPres, nombre: e.target.value })}
-                        placeholder="Ej: Paquete x4, Unidad, etc."
+                        placeholder="Ej. Caja de 12"
                         className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
                       />
                     </div>
                     <div>
                       <label className="block text-sm font-medium text-gray-700 mb-1">
-                        Unidades por paquete *
+                        Contenido por presentación ({unidadInventario(productoPres)}) *
                       </label>
                       <input
                         type="text"
@@ -653,7 +676,7 @@ const Productos = () => {
                           onChange={e => setFormPres({ ...formPres, es_venta_defecto: e.target.checked })}
                           className="rounded border-gray-300 text-emerald-600 focus:ring-emerald-500"
                         />
-                        Presentación por defecto en ventas
+                        Elegir primero al vender
                       </label>
                       <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
                         <input
@@ -662,7 +685,7 @@ const Productos = () => {
                           onChange={e => setFormPres({ ...formPres, es_compra_defecto: e.target.checked })}
                           className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
                         />
-                        Presentación por defecto en compras
+                        Elegir primero al comprar
                       </label>
                     </div>
                   </div>

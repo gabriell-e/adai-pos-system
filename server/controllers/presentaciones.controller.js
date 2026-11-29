@@ -1,4 +1,6 @@
 const { db } = require('../db')
+const { paraUsuario } = require('../utils/catalogo-publico')
+const { codigoOcupado } = require('../utils/codigo-barras')
 
 const getAllByProduct = (req, res) => {
   try {
@@ -7,7 +9,7 @@ const getAllByProduct = (req, res) => {
       WHERE producto_id = ?
       ORDER BY unidades_por_paquete ASC
     `).all(req.params.productoId)
-    res.json(presentaciones)
+    res.json(paraUsuario(req.usuario, presentaciones))
   } catch (err) {
     res.status(500).json({ error: err.message })
   }
@@ -17,10 +19,15 @@ const create = (req, res) => {
   const {
     nombre, unidades_por_paquete, precio_venta, precio_compra,
     codigo_barras, es_venta_defecto, es_compra_defecto
-  } = req.body
+  } = req.body ?? {}
 
-  if (!nombre) return res.status(400).json({ error: 'El nombre es obligatorio' })
-  if (!unidades_por_paquete || unidades_por_paquete <= 0)
+  if (typeof nombre !== 'string' || !nombre.trim())
+    return res.status(400).json({ error: 'El nombre es obligatorio' })
+  if (codigo_barras != null && typeof codigo_barras !== 'string')
+    return res.status(400).json({ error: 'El código de barras debe ser texto' })
+  if ([precio_venta, precio_compra].some(n => n != null && (!Number.isFinite(n) || n < 0)))
+    return res.status(400).json({ error: 'Los precios deben ser números no negativos' })
+  if (!Number.isFinite(unidades_por_paquete) || unidades_por_paquete <= 0)
     return res.status(400).json({ error: 'unidades_por_paquete debe ser mayor a 0' })
 
   try {
@@ -28,6 +35,7 @@ const create = (req, res) => {
     if (!producto) return res.status(404).json({ error: 'Producto no encontrado' })
 
     const insertar = db.transaction(() => {
+      if (codigoOcupado(codigo_barras, req.params.productoId)) return null
       if (es_venta_defecto) {
         db.prepare('UPDATE presentaciones_producto SET es_venta_defecto = 0 WHERE producto_id = ?')
           .run(req.params.productoId)
@@ -53,7 +61,8 @@ const create = (req, res) => {
       return result.lastInsertRowid
     })
 
-    const id = insertar()
+    const id = insertar.immediate()
+    if (id === null) return res.status(409).json({ error: 'El código de barras ya existe' })
     res.status(201).json({ id, mensaje: 'Presentación creada' })
   } catch (err) {
     if (err.message.includes('UNIQUE'))
@@ -66,9 +75,17 @@ const update = (req, res) => {
   const {
     nombre, unidades_por_paquete, precio_venta, precio_compra,
     codigo_barras, es_venta_defecto, es_compra_defecto
-  } = req.body
+  } = req.body ?? {}
 
-  if (!nombre) return res.status(400).json({ error: 'El nombre es obligatorio' })
+  if (typeof nombre !== 'string' || !nombre.trim())
+    return res.status(400).json({ error: 'El nombre es obligatorio' })
+  if (codigo_barras != null && typeof codigo_barras !== 'string')
+    return res.status(400).json({ error: 'El código de barras debe ser texto' })
+  if ([precio_venta, precio_compra].some(n => n != null && (!Number.isFinite(n) || n < 0)))
+    return res.status(400).json({ error: 'Los precios deben ser números no negativos' })
+
+  if (unidades_por_paquete != null && (!Number.isFinite(unidades_por_paquete) || unidades_por_paquete <= 0))
+    return res.status(400).json({ error: 'unidades_por_paquete debe ser mayor a 0' })
 
   try {
     const presentacion = db.prepare(`
@@ -76,7 +93,9 @@ const update = (req, res) => {
     `).get(req.params.id, req.params.productoId)
     if (!presentacion) return res.status(404).json({ error: 'Presentación no encontrada' })
 
-    db.transaction(() => {
+    const actualizar = db.transaction(() => {
+      if (codigo_barras !== undefined && codigo_barras !== presentacion.codigo_barras &&
+          codigoOcupado(codigo_barras, req.params.productoId, presentacion.id)) return false
       if (es_venta_defecto) {
         db.prepare('UPDATE presentaciones_producto SET es_venta_defecto = 0 WHERE producto_id = ?')
           .run(req.params.productoId)
@@ -88,22 +107,27 @@ const update = (req, res) => {
 
       db.prepare(`
         UPDATE presentaciones_producto SET
-          nombre = ?, unidades_por_paquete = ?, precio_venta = ?,
+          nombre = ?, costo_origen_compra = CASE WHEN unidades_por_paquete IS ? AND precio_compra IS ? THEN costo_origen_compra END,
+          unidades_por_paquete = ?, precio_venta = ?,
           precio_compra = ?, codigo_barras = ?,
           es_venta_defecto = ?, es_compra_defecto = ?
         WHERE id = ? AND producto_id = ?
       `).run(
         nombre.trim(),
         unidades_por_paquete ?? presentacion.unidades_por_paquete,
+        precio_compra ?? presentacion.precio_compra,
+        unidades_por_paquete ?? presentacion.unidades_por_paquete,
         precio_venta ?? presentacion.precio_venta,
         precio_compra ?? presentacion.precio_compra,
-        codigo_barras ?? presentacion.codigo_barras,
-        es_venta_defecto ? 1 : 0,
-        es_compra_defecto ? 1 : 0,
+        codigo_barras === undefined ? presentacion.codigo_barras : codigo_barras || null,
+        es_venta_defecto == null ? presentacion.es_venta_defecto : Number(Boolean(es_venta_defecto)),
+        es_compra_defecto == null ? presentacion.es_compra_defecto : Number(Boolean(es_compra_defecto)),
         req.params.id,
         req.params.productoId
       )
-    })()
+      return true
+    })
+    if (!actualizar.immediate()) return res.status(409).json({ error: 'El código de barras ya existe' })
 
     res.json({ mensaje: 'Presentación actualizada' })
   } catch (err) {

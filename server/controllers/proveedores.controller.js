@@ -35,8 +35,8 @@ const getHistorial = (req, res) => {
 }
 
 const create = (req, res) => {
-  const { nombre, ruc, telefono, email } = req.body
-  if (!nombre) return res.status(400).json({ error: 'El nombre es obligatorio' })
+  const { nombre, ruc, telefono, email } = req.body ?? {}
+  if (typeof nombre !== 'string' || !nombre.trim()) return res.status(400).json({ error: 'El nombre es obligatorio' })
 
   try {
     const result = db.prepare(`
@@ -50,8 +50,8 @@ const create = (req, res) => {
 }
 
 const update = (req, res) => {
-  const { nombre, ruc, telefono, email } = req.body
-  if (!nombre) return res.status(400).json({ error: 'El nombre es obligatorio' })
+  const { nombre, ruc, telefono, email } = req.body ?? {}
+  if (typeof nombre !== 'string' || !nombre.trim()) return res.status(400).json({ error: 'El nombre es obligatorio' })
 
   try {
     const result = db.prepare(`

@@ -1,8 +1,11 @@
-import { useState, useEffect, useRef, useCallback } from 'react'
+import ReposicionVenta from './ReposicionVenta'
+import { contenido, completas, stockCompartido, faltaStock } from '../../utils/presentaciones'
+import useOperacion from '../../api/useOperacion'
+import { useState, useEffect, useRef, useMemo } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import api from '../../api/axios'
 import { useAuth } from '../../context/AuthContext'
-import { buscarProductos } from '../../utils/buscar'
+import { buscarProductos, buscarTexto } from '../../utils/buscar'
 import { numeroDecimal } from '../../utils/validar'
 
 const formatGs = n => `Gs. ${Number(n).toLocaleString('es-PY')}`
@@ -12,7 +15,13 @@ const formatGs = n => `Gs. ${Number(n).toLocaleString('es-PY')}`
 const MAX_RESULTADOS = 12
 
 const NuevaVenta = () => {
+  const operar = useOperacion()
   const { usuario } = useAuth()
+  const puedeReponer = usuario?.rol === 'admin'
+  const [reposicion, setReposicion] = useState(null)
+  const [faltanteServidor, setFaltanteServidor] = useState(null)
+  const [pendienteActualizar, setPendienteActualizar] = useState(null)
+  const [aviso, setAviso] = useState('')
   const navigate    = useNavigate()
 
   const [productos, setProductos]     = useState([])
@@ -22,10 +31,8 @@ const NuevaVenta = () => {
 
   // Búsqueda producto
   const [busqueda, setBusqueda]       = useState('')
-  const [resultados, setResultados]   = useState([])
   // cuántos productos coinciden en total, para avisar cuántos se quedaron
   // fuera del desplegable
-  const [totalResultados, setTotalResultados] = useState(0)
   const [selectedIndex, setSelectedIndex] = useState(-1)
   const busquedaRef                   = useRef()
   const clienteRef                    = useRef()
@@ -40,7 +47,6 @@ const NuevaVenta = () => {
 
   // Búsqueda cliente
   const [busquedaCliente, setBusquedaCliente] = useState('')
-  const [resultadosCliente, setResultadosCliente] = useState([])
   const [clienteSeleccionado, setClienteSeleccionado] = useState(null)
   const [mostrarDropdownCliente, setMostrarDropdownCliente] = useState(false)
   const [mostrarModalCliente, setMostrarModalCliente] = useState(false)
@@ -48,11 +54,14 @@ const NuevaVenta = () => {
   const [errorCliente, setErrorCliente] = useState('')
 
   // Pago
+  const [documentos, setDocumentos] = useState(null)
+  const [registrarComprobante, setRegistrarComprobante] = useState(false)
   const [tipoPago, setTipoPago]       = useState('efectivo')
   const [montoPagado, setMontoPagado] = useState('')
   const [descuento, setDescuento]     = useState(0)
   const [error, setError]             = useState('')
   const [cargando, setCargando]       = useState(false)
+  const guardando = useRef(false)
 
   // Pago mixto
   const [pagoDetalle, setPagoDetalle] = useState([])
@@ -64,16 +73,18 @@ const NuevaVenta = () => {
 
   useEffect(() => {
     const cargarDatos = async () => {
-      const [prodRes, cliRes, cajaRes] = await Promise.all([
+      const [prodRes, cliRes, cajaRes, documentosRes] = await Promise.all([
         api.get('/productos'),
         api.get('/clientes'),
-        api.get('/caja/activa').catch(() => ({ data: null }))
+        api.get('/caja/activa').catch(() => ({ data: null })),
+        api.get('/ventas/documentacion')
       ])
       setProductos(prodRes.data.filter(p => p.activo === 1))
       setClientes(cliRes.data)
       setCajaAbierta(cajaRes.data)
+      setDocumentos(documentosRes.data)
     }
-    cargarDatos()
+    cargarDatos().catch(() => setError('No se pudieron cargar los datos de la venta'))
   }, [])
 
   // ── Búsqueda de productos ────────────────────────────────────────────
@@ -81,15 +92,9 @@ const NuevaVenta = () => {
   // "Leche", después los que dicen "Leche entera", y al final "Crema de
   // leche" o "Desodorante para piso leche". Antes no había orden (era el
   // orden de la lista) y se cortaba en 6, así que algunos nunca aparecían.
-  useEffect(() => {
-    if (!busqueda.trim()) {
-      setResultados([]); setTotalResultados(0); setSelectedIndex(-1); return
-    }
-    const todos = buscarProductos(productos, busqueda)
-    setTotalResultados(todos.length)
-    setResultados(todos.slice(0, MAX_RESULTADOS))
-    setSelectedIndex(-1)
-  }, [busqueda, productos])
+  const coincidencias = useMemo(() => busqueda.trim() ? buscarProductos(productos, busqueda) : [], [productos, busqueda])
+  const resultados = coincidencias.slice(0, MAX_RESULTADOS)
+  const totalResultados = coincidencias.length
 
   const handleProductoKeyDown = (e) => {
     if (e.key === 'Tab') {
@@ -110,9 +115,11 @@ const NuevaVenta = () => {
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
       setSelectedIndex(prev => prev > 0 ? prev - 1 : resultados.length - 1)
-    } else if (e.key === 'Enter' && selectedIndex >= 0) {
+    } else if (e.key === 'Enter' && resultados[selectedIndex]) {
       e.preventDefault()
       const p = resultados[selectedIndex]
+      const porCodigo = p.presentaciones?.find(pres => pres.codigo_barras && pres.codigo_barras === busqueda.trim())
+      if (porCodigo) { agregarAlCarrito(p, porCodigo); return }
       const presCount = p.presentaciones?.length || 0
       if (presCount > 1) {
         mostrarSelectorPres(p)
@@ -124,21 +131,14 @@ const NuevaVenta = () => {
   }
 
   // ── Búsqueda de clientes ─────────────────────────────────────────────
-  useEffect(() => {
-    if (!busquedaCliente.trim()) return setResultadosCliente([])
-    const lower = busquedaCliente.toLowerCase()
-    setResultadosCliente(
-      clientes.filter(c =>
-        c.nombre.toLowerCase().includes(lower) ||
-        c.ruc_ci?.includes(busquedaCliente)
-      ).slice(0, 5)
-    )
-  }, [busquedaCliente, clientes])
+  const resultadosCliente = busquedaCliente.trim() ? buscarTexto(clientes, busquedaCliente, [
+    { campo: 'nombre', peso: 100 },
+    { campo: 'ruc_ci', peso: 80 }
+  ]).slice(0, 5) : []
 
   const seleccionarCliente = (cliente) => {
     setClienteSeleccionado(cliente)
     setBusquedaCliente(cliente.nombre)
-    setResultadosCliente([])
     setMostrarDropdownCliente(false)
   }
 
@@ -170,43 +170,22 @@ const NuevaVenta = () => {
   const agregarAlCarrito = (producto, presentacion = null) => {
     const pres = presentacion || producto.presentaciones?.find(p => p.es_venta_defecto === 1)
 
-    setCarrito(prev => {
-      const key = pres ? `pres_${pres.id}` : `prod_${producto.id}`
-      const existe = prev.find(i => i._key === key)
-      if (existe) {
-        if (existe.cantidad >= 999) {
-          setError('Cantidad máxima: 999')
-          return prev
-        }
-        const incremento = producto.unidad === 'kg' || producto.unidad === 'gramo' || producto.unidad === 'litro' ? 0.1 : 1
-        const nuevaCant = Math.round((existe.cantidad + incremento) * 100) / 100
-        setCantidades(prevRaw => ({ ...prevRaw, [key]: String(nuevaCant) }))
-        return prev.map(i =>
-          i._key === key
-            ? { ...i, cantidad: nuevaCant }
-            : i
-        )
-      }
-      if (producto.stock === 0) {
-        setError(`"${producto.nombre}" no tiene stock disponible`)
-        return prev
-      }
-      setCantidades(prevRaw => ({ ...prevRaw, [key]: '1' }))
-      return [...prev, {
-        _key:              key,
-        producto_id:       producto.id,
-        presentation_id:   pres?.id || null,
-        nombre:            producto.nombre,
-        presentacion_nombre: pres?.nombre || null,
-        precio_unitario:   pres?.precio_venta || producto.precio_venta,
-        tasa_iva:          producto.tasa_iva,
-        stock:             producto.stock,
-        unidad:            producto.unidad || 'unidad',
-        cantidad:          1
-      }]
-    })
+    const key = pres ? `pres_${pres.id}` : `prod_${producto.id}`
+    const existe = carrito.find(i => i._key === key)
+    const unidad = producto.unidad || producto.unidad_base || 'unidad'
+    const fraccionable = esUnidadPeso(unidad) && contenido(pres) === 1
+    const cantidad = existe ? Math.round((existe.cantidad + (fraccionable ? 0.1 : 1)) * 100) / 100 : 1
+    if (cantidad > 999) return setError('Cantidad máxima: 999')
+    const linea = {
+      _key: key, producto_id: producto.id, presentation_id: pres?.id ?? null, nombre: producto.nombre,
+      presentacion_nombre: pres?.nombre ?? null, precio_unitario: pres?.precio_venta || producto.precio_venta,
+      tasa_iva: producto.tasa_iva, unidades_por_paquete: contenido(pres), unidad, fraccionable, cantidad
+    }
+    setCarrito(prev => existe ? prev.map(i => i._key === key ? linea : i) : [...prev, linea])
+    setCantidades(prev => ({ ...prev, [key]: String(cantidad) }))
+    setFaltanteServidor(null)
     setBusqueda('')
-    setResultados([])
+    setSelectedIndex(-1)
     setError('')
     setShowPresSelector(false)
     setProductoParaPres(null)
@@ -221,44 +200,29 @@ const NuevaVenta = () => {
   // ── Cantidad: escritura libre ────────────────────────────────────────
   const esUnidadPeso = (unidad) => unidad === 'kg' || unidad === 'gramo' || unidad === 'litro'
 
-  const handleCantidadChange = (key, raw) => {
-    setCantidades(prev => ({ ...prev, [key]: raw }))
+  const cantidadValida = (item, valor) => Number.isFinite(valor) && valor > 0 && valor <= 999 &&
+    (item.fraccionable || Number.isInteger(valor))
+
+  const handleCantidadChange = (item, raw) => {
+    setCantidades(prev => ({ ...prev, [item._key]: raw }))
+    // Normalizar coma y punto conservando el texto que se está escribiendo.
+    const valor = Number(numeroDecimal(raw))
+    if (!cantidadValida(item, valor)) return
+    setCarrito(prev => prev.map(i => i._key === item._key ? { ...i, cantidad: valor } : i))
+    setFaltanteServidor(null)
+    setError('')
   }
 
   const handleCantidadBlur = (key) => {
     const item = carrito.find(i => i._key === key)
     if (!item) return
     const raw = cantidades[key]
-    if (raw === undefined || raw === '') {
-      setCantidades(prev => ({ ...prev, [key]: String(item.cantidad) }))
+    const valor = Number(numeroDecimal(raw))
+    if (raw && !cantidadValida(item, valor)) {
+      setError(valor > 999 ? 'Cantidad máxima: 999' : `"${item.nombre}": ingresá una cantidad válida para esta presentación`)
       return
     }
-    // numeroDecimal antes de parseFloat: "2,5" con parseFloat solo da 2,
-    // porque la coma no es separador decimal en JavaScript.
-    const num = esUnidadPeso(item.unidad)
-      ? parseFloat(numeroDecimal(raw))
-      : parseInt(raw, 10)
-    if (isNaN(num) || num <= 0) {
-      setError(`"${item.nombre}": la cantidad debe ser mayor a 0`)
-      setCantidades(prev => ({ ...prev, [key]: String(item.cantidad) }))
-      return
-    }
-    if (num > 999) {
-      setError('Cantidad máxima: 999')
-      setCantidades(prev => ({ ...prev, [key]: String(item.cantidad) }))
-      return
-    }
-    if (num > item.stock) {
-      setError(`"${item.nombre}": stock máximo disponible: ${item.stock}`)
-      setCantidades(prev => ({ ...prev, [key]: String(item.cantidad) }))
-      return
-    }
-    const redondeado = esUnidadPeso(item.unidad) ? Math.round(num * 100) / 100 : num
-    setError('')
-    setCantidades(prev => ({ ...prev, [key]: String(redondeado) }))
-    setCarrito(prev =>
-      prev.map(i => i._key === key ? { ...i, cantidad: redondeado } : i)
-    )
+    setCantidades(prev => ({ ...prev, [key]: String(item.cantidad) }))
   }
 
   const handleCantidadKeyDown = (e, key, idx) => {
@@ -309,14 +273,46 @@ const NuevaVenta = () => {
     }
   }
 
-  const quitarDelCarrito = (producto_id) => {
-    setCarrito(prev => prev.filter(i => i.producto_id !== producto_id))
+  const quitarDelCarrito = key => {
+    setCarrito(prev => prev.filter(i => i._key !== key))
     setCantidades(prev => {
       const next = { ...prev }
-      const item = carrito.find(i => i.producto_id === producto_id)
-      if (item) delete next[item._key]
+      delete next[key]
       return next
     })
+    setFaltanteServidor(null)
+  }
+
+  const catalogo = new Map(productos.map(p => [p.id, p]))
+  const pedidoBase = new Map()
+  for (const item of carrito)
+    pedidoBase.set(item.producto_id, (pedidoBase.get(item.producto_id) ?? 0) + item.cantidad * contenido(item))
+  const faltante = carrito.find(item =>
+    item.producto_id === faltanteServidor || faltaStock(pedidoBase.get(item.producto_id), catalogo.get(item.producto_id)?.stock ?? 0)
+  )
+
+  const recargarProducto = async id => {
+    const { data } = await api.get(`/productos/${id}`)
+    setProductos(prev => prev.map(p => p.id === id ? data : p))
+  }
+
+  const reposicionRegistrada = async (id, datos) => {
+    if (datos.stock != null) setProductos(prev => prev.map(p => p.id === id ? { ...p, stock: datos.stock } : p))
+    setReposicion(null)
+    setError('')
+    setFaltanteServidor(null)
+    setAviso('Reposición registrada. El carrito se mantuvo.')
+    actualizarStock(id)
+  }
+
+  const actualizarStock = async id => {
+    try {
+      await recargarProducto(id)
+      setFaltanteServidor(prev => prev === id ? null : prev)
+      setPendienteActualizar(prev => prev === id ? null : prev)
+    } catch {
+      setPendienteActualizar(id)
+    }
   }
 
   // ── Cálculos ─────────────────────────────────────────────────────────
@@ -376,18 +372,21 @@ const NuevaVenta = () => {
     setPagoDetalle(prev => prev.filter((_, i) => i !== index))
 
   // Resetear pagoDetalle al cambiar tipo de pago
-  useEffect(() => {
-    if (tipoPago !== 'mixto') {
+  const cambiarTipoPago = tipo => {
+    setTipoPago(tipo)
+    if (tipo !== 'mixto') {
       setPagoDetalle([])
       setNuevoPagoMonto('')
     }
-  }, [tipoPago])
+  }
 
   // condición se deriva del tipo de pago
   const condicion = tipoPago === 'fiado' ? 'credito' : 'contado'
 
   // ── Confirmar venta ──────────────────────────────────────────────────
   const handleSubmit = async () => {
+    if (guardando.current || !cajaAbierta) return
+    if (faltante) return setError('El stock compartido no alcanza para los artículos del carrito.')
     setError('')
     if (carrito.length === 0)   return setError('Agregá al menos un producto')
     if (!tipoPago)              return setError('Seleccioná un tipo de pago')
@@ -397,18 +396,23 @@ const NuevaVenta = () => {
       return setError('El monto recibido es menor al total')
     if (tipoPago === 'mixto' && totalMixtoPagado < totalFinal)
       return setError(`Faltan ${formatGs(totalFinal - totalMixtoPagado)} para completar el total`)
+    if (tipoPago === 'mixto' && totalMixtoPagado > totalFinal)
+      return setError('El reparto excede el total de la venta')
     if (tipoPago === 'mixto' && fiadoMixto > 0 && !clienteSeleccionado)
       return setError('Venta mixta con fiado requiere un cliente')
 
     for (const item of carrito) {
-      if (item.cantidad <= 0) {
-        return setError(`"${item.nombre}" tiene cantidad ${item.cantidad}. La cantidad debe ser mayor a 0`)
-      }
+      const cantidad = Number(numeroDecimal(cantidades[item._key] ?? item.cantidad))
+      if (!cantidadValida(item, cantidad))
+        return setError(`"${item.nombre}": revisá la cantidad ingresada antes de confirmar`)
+
     }
 
+    guardando.current = true
     setCargando(true)
     try {
       const payload = {
+        comprobante:     registrarComprobante ? 'preimpreso' : 'comercial',
         usuario_id:      usuario.id,
         cliente_id:      clienteSeleccionado?.id || null,
         condicion_venta: condicion,
@@ -419,25 +423,28 @@ const NuevaVenta = () => {
           producto_id:     i.producto_id,
           presentation_id: i.presentation_id,
           cantidad:        i.cantidad,
+          contenido_esperado: contenido(i),
           precio_unitario: i.precio_unitario
         }))
       }
       if (tipoPago === 'mixto') {
         payload.pago_detalle = pagoDetalle
       }
-      const { data } = await api.post('/ventas', payload)
+      const { data } = await operar('POST', '/ventas', payload)
       navigate(`/ventas/${data.venta_id}`)
     } catch (err) {
       setError(err.response?.data?.error || 'Error al registrar la venta')
+      if (err.response?.data?.producto_id) setFaltanteServidor(err.response.data.producto_id)
+      guardando.current = false
       setCargando(false)
     }
   }
 
   return (
-    <div className="flex gap-6 h-full">
+    <div className="flex flex-col gap-6 xl:h-full xl:flex-row">
 
       {/* ── Columna izquierda ── */}
-      <div className="flex-1 flex flex-col gap-4">
+      <div className="min-w-0 flex-1 flex flex-col gap-4">
 
         {!cajaAbierta && (
           <div className="bg-yellow-50 border border-yellow-200 rounded-xl px-4 py-3 text-sm text-yellow-700">
@@ -457,7 +464,7 @@ const NuevaVenta = () => {
             type="text"
             placeholder="🔍  Nombre o código de barras..."
             value={busqueda}
-            onChange={e => setBusqueda(e.target.value)}
+            onChange={e => { setBusqueda(e.target.value); setSelectedIndex(-1) }}
             onKeyDown={handleProductoKeyDown}
             className="w-full border border-gray-300 rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 shadow-sm"
             autoFocus
@@ -470,6 +477,7 @@ const NuevaVenta = () => {
                 const presCount = p.presentaciones?.length || 0
                 const presDefecto = p.presentaciones?.find(pr => pr.es_venta_defecto === 1)
                 const isSelected = idx === selectedIndex
+                const falta = faltaStock((pedidoBase.get(p.id) ?? 0) + contenido(presDefecto), p.stock)
                 return (
                   <div key={p.id} className={`border-b last:border-0 ${isSelected ? 'bg-emerald-50' : ''}`}>
                     <div className="flex items-center justify-between px-4 py-3">
@@ -477,7 +485,7 @@ const NuevaVenta = () => {
                         <p className="text-sm font-medium text-gray-800">{p.nombre}</p>
                         <div className="flex items-center gap-3 mt-1">
                           <span className={`text-xs font-bold ${p.stock > 0 ? 'text-emerald-600' : 'text-red-500'}`}>
-                            Stock: {p.stock} {p.unidad || 'un.'}
+                            Stock compartido: {stockCompartido(p.stock, p)}
                           </span>
                           <span className="text-sm font-bold text-emerald-700">
                             {formatGs(presDefecto?.precio_venta || p.precio_venta)}
@@ -488,12 +496,15 @@ const NuevaVenta = () => {
                         </div>
                       </div>
                       <div className="flex items-center gap-2">
+                        {puedeReponer && falta && <button type="button"
+                          className="text-xs font-medium text-amber-800"
+                          onClick={() => setReposicion({ producto_id: p.id, presentation_id: presDefecto?.id })}>Reponer</button>}
                         {presCount > 1 ? (
                           <button
                             onClick={() => mostrarSelectorPres(p)}
                             className="text-xs bg-purple-100 text-purple-700 hover:bg-purple-200 px-2 py-1 rounded font-medium"
                           >
-                            {presCount} pres.
+                            Elegir presentación
                           </button>
                         ) : (
                           <button
@@ -545,19 +556,21 @@ const NuevaVenta = () => {
                       <p className="text-xs text-gray-400">
                         {item.presentacion_nombre && <span className="text-purple-600 font-medium">{item.presentacion_nombre}</span>}
                         {item.presentacion_nombre && <span> · </span>}
-                        IVA {item.tasa_iva}% · {item.unidad} ·
-                        <span className={item.stock <= 5 ? 'text-red-400' : 'text-gray-400'}>
-                          {' '}Disponible: {item.stock}
-                        </span>
+                        IVA {item.tasa_iva}% · Por presentación: {stockCompartido(contenido(item), item)}
+                      </p>
+                      <p className="text-xs text-gray-600">
+                        Compartido: {stockCompartido(catalogo.get(item.producto_id)?.stock ?? 0, item)} ·
+                        En carrito: {stockCompartido(pedidoBase.get(item.producto_id), item)}
                       </p>
                     </td>
                     <td className="px-4 py-3 text-center">
       <input
         ref={el => { cartInputRefs.current[item._key] = el }}
         type="text"
-        inputMode={esUnidadPeso(item.unidad) ? 'decimal' : 'numeric'}
+        inputMode={item.fraccionable ? 'decimal' : 'numeric'}
+        aria-label={`Cantidad de ${item.nombre} ${item.presentacion_nombre ?? ''}`}
         value={cantidades[item._key] ?? String(item.cantidad)}
-        onChange={e => handleCantidadChange(item._key, e.target.value)}
+        onChange={e => handleCantidadChange(item, e.target.value)}
         onBlur={() => handleCantidadBlur(item._key)}
         onKeyDown={e => handleCantidadKeyDown(e, item._key, idx)}
         className="w-20 border border-gray-300 rounded-lg px-2 py-1 text-center text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
@@ -571,7 +584,7 @@ const NuevaVenta = () => {
                     </td>
                     <td className="px-4 py-3 text-center">
                       <button
-                        onClick={() => quitarDelCarrito(item.producto_id)}
+                        onClick={() => quitarDelCarrito(item._key)}
                         className="text-gray-300 hover:text-red-500 transition-colors text-lg leading-none"
                       >
                         ✕
@@ -586,7 +599,7 @@ const NuevaVenta = () => {
       </div>
 
       {/* ── Columna derecha ── */}
-      <div className="w-80 flex flex-col gap-4">
+      <div className="w-full flex flex-col gap-4 xl:w-80">
 
         {/* Búsqueda cliente */}
         <div className="bg-white rounded-xl shadow-sm p-4">
@@ -669,7 +682,7 @@ const NuevaVenta = () => {
             ].map(op => (
               <button
                 key={op.valor}
-                onClick={() => setTipoPago(op.valor)}
+                onClick={() => cambiarTipoPago(op.valor)}
                 className={`
                   flex flex-col items-center py-2 rounded-lg border text-xs font-medium transition-colors
                   ${tipoPago === op.valor
@@ -791,10 +804,11 @@ const NuevaVenta = () => {
             )}
 
           <div>
-            <label className="block text-xs font-medium text-gray-600 mb-1">Descuento (Gs.)</label>
+            <label htmlFor="venta-descuento" className="block text-xs font-medium text-gray-600 mb-1">Descuento (Gs.)</label>
             <input
               type="text"
               inputMode="decimal"
+              id="venta-descuento"
               value={descuento}
               onChange={e => setDescuento(numeroDecimal(e.target.value))}
               className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
@@ -834,6 +848,22 @@ const NuevaVenta = () => {
           </p>
         )}
 
+        {documentos?.preimpreso && <label className="text-sm flex items-center gap-2">
+          <input type="checkbox" checked={registrarComprobante} onChange={e => setRegistrarComprobante(e.target.checked)} />
+          Registrar comprobante preimpreso
+        </label>}
+        {aviso && <p role="status" className="text-sm text-emerald-800">{aviso}</p>}
+        {faltante && <div className="space-y-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+          <p>Stock insuficiente para {faltante.nombre}. Revisá las cantidades del carrito.</p>
+          {puedeReponer && <button type="button" className="block font-semibold underline"
+            onClick={() => setReposicion(faltante)}>Reponer {faltante.nombre}</button>}
+          {pendienteActualizar !== faltante.producto_id && <button type="button" className="block underline"
+            onClick={() => actualizarStock(faltante.producto_id)}>Actualizar stock</button>}
+        </div>}
+        {pendienteActualizar !== null && <p role="status" className="text-sm text-amber-900">
+          No se pudo consultar el stock actual. <button type="button" className="underline"
+            onClick={() => actualizarStock(pendienteActualizar)}>Actualizar stock</button>
+        </p>}
         <button
           onClick={handleSubmit}
           disabled={cargando || carrito.length === 0 || !cajaAbierta}
@@ -920,7 +950,8 @@ const NuevaVenta = () => {
                   <div>
                     <p className="font-medium text-gray-800">{pres.nombre}</p>
                     <p className="text-xs text-gray-400">
-                      {pres.unidades_por_paquete} {productoParaPres.unidad || 'unidad'}{pres.unidades_por_paquete !== 1 ? 'es' : ''} · Stock: {productoParaPres.stock}
+                      Contiene {stockCompartido(contenido(pres), productoParaPres)}. {contenido(pres) !== 1 &&
+                        `Equivale a ${completas(productoParaPres.stock, pres)} completas del stock compartido.`}
                     </p>
                   </div>
                   <p className="text-sm font-semibold text-emerald-600">{formatGs(pres.precio_venta)}</p>
@@ -931,6 +962,8 @@ const NuevaVenta = () => {
         </div>
       )}
 
+      {reposicion && <ReposicionVenta productos={productos} seleccion={reposicion}
+        onCerrar={() => setReposicion(null)} onRegistrada={reposicionRegistrada} />}
     </div>
   )
 }

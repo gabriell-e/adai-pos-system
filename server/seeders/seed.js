@@ -1,3 +1,4 @@
+require('../utils/instancia.unica')()
 const { db, init } = require('../db')
 const bcrypt = require('bcryptjs')
 const { ahora } = require('../utils/fecha')

@@ -7,6 +7,7 @@ router.post('/login', ctrl.login)
 
 // Protegidas
 router.get('/',                              verificarToken, soloAdmin, ctrl.getAll)
+router.get('/me', verificarToken, (req, res) => res.json(req.usuario))
 router.get('/:id',                           verificarToken, ctrl.getById)
 router.post('/',                             verificarToken, soloAdmin, ctrl.create)
 router.put('/:id',                           verificarToken, soloAdmin, ctrl.update)

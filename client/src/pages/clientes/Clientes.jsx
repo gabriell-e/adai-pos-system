@@ -1,3 +1,4 @@
+import CobroCliente from './CobroCliente'
 import { useState, useEffect, useRef } from 'react'
 import api from '../../api/axios'
 import { useAuth } from '../../context/AuthContext'
@@ -38,6 +39,7 @@ const reglas = {
 const Clientes = () => {
   const { usuario } = useAuth()
   const esAdmin = usuario?.rol === 'admin'
+  const [clienteCobro, setClienteCobro] = useState(null)
   const [clientes, setClientes] = useState([])
   const [cargando, setCargando] = useState(true)
   const [busqueda, setBusqueda] = useState('')
@@ -48,16 +50,11 @@ const Clientes = () => {
 
   const { form, errores, handleChange, validar, resetear } = useFormValidacion(valoresIniciales, reglas)
 
-  const cargarDatos = async () => {
-    try {
-      const { data } = await api.get('/clientes')
-      setClientes(data)
-    } catch (err) {
-      setErrorApi('Error al cargar clientes')
-    } finally {
-      setCargando(false)
-    }
-  }
+  const cargarDatos = () => api.get('/clientes').then(({ data }) => {
+    setClientes(data)
+  }).catch(() => {
+    setErrorApi('Error al cargar clientes')
+  }).finally(() => setCargando(false))
 
   useEffect(() => { cargarDatos() }, [])
 
@@ -167,9 +164,9 @@ const Clientes = () => {
           <thead className="bg-gray-50 text-gray-600 uppercase text-xs">
             <tr>
               <th className="px-4 py-3 text-left">Nombre</th>
-              <th className="px-4 py-3 text-left">RUC / CI</th>
-              <th className="px-4 py-3 text-left">Telefono</th>
-              <th className="px-4 py-3 text-left">Email</th>
+              <th className="hidden px-4 py-3 text-left md:table-cell">RUC / CI</th>
+              <th className="hidden px-4 py-3 text-left md:table-cell">Telefono</th>
+              <th className="hidden px-4 py-3 text-left md:table-cell">Email</th>
               <th className="px-4 py-3 text-right">Deuda</th>
               <th className="px-4 py-3 text-center">Acciones</th>
             </tr>
@@ -184,12 +181,12 @@ const Clientes = () => {
             ) : filtrados.map(c => (
               <tr key={c.id} className="hover:bg-gray-50 transition-colors">
                 <td className="px-4 py-3 font-medium text-gray-800">{c.nombre}</td>
-                <td className="px-4 py-3 text-gray-600">{c.ruc_ci   || <span className="text-gray-300">-</span>}</td>
-                <td className="px-4 py-3 text-gray-600">{c.telefono || <span className="text-gray-300">-</span>}</td>
-                <td className="px-4 py-3 text-gray-600">{c.email    || <span className="text-gray-300">-</span>}</td>
+                <td className="hidden px-4 py-3 text-gray-600 md:table-cell">{c.ruc_ci   || <span className="text-gray-300">-</span>}</td>
+                <td className="hidden px-4 py-3 text-gray-600 md:table-cell">{c.telefono || <span className="text-gray-300">-</span>}</td>
+                <td className="hidden px-4 py-3 text-gray-600 md:table-cell">{c.email    || <span className="text-gray-300">-</span>}</td>
                 <td className="px-4 py-3 text-right">
-                  {c.deuda_total > 0
-                    ? <span className="text-red-600 font-medium">{formatGs(c.deuda_total)}</span>
+                  {c.deuda_total > 0 || c.deuda_indeterminada
+                    ? <button type="button" className="text-red-600 font-medium" onClick={() => setClienteCobro(c)}>{formatGs(c.deuda_total)} · Cobrar</button>
                     : <span className="text-gray-300">-</span>
                   }
                 </td>
@@ -216,6 +213,16 @@ const Clientes = () => {
           </tbody>
         </table>
       </div>
+
+      {clienteCobro && <CobroCliente key={clienteCobro.id} cliente={clienteCobro}
+        onCerrar={() => setClienteCobro(null)}
+        onActualizada={(id, saldo) => {
+          setClientes(prev => prev.map(c => c.id === id ? { ...c, deuda_total: saldo } : c))
+          setClienteCobro(c => ({ ...c, deuda_total: saldo }))
+          api.get(`/clientes/${id}`).then(({ data }) => {
+            setClientes(prev => prev.map(c => c.id === id ? data : c))
+          }).catch(() => setErrorApi('El cobro se registró, pero no se pudo actualizar la ficha.'))
+        }} />}
 
       {modal && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 px-4">

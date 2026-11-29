@@ -1,3 +1,5 @@
+import { contenido, formatoCantidad, opcionPresentacion, stockCompartido } from '../../utils/presentaciones'
+import useOperacion from '../../api/useOperacion'
 import { useState, useEffect, useMemo } from 'react'
 import api from '../../api/axios'
 import { useAuth } from '../../context/AuthContext'
@@ -84,6 +86,7 @@ const SelectorProducto = ({ productos, value, onChange }) => {
 }
 
 const Compras = () => {
+  const operar = useOperacion()
   const { usuario } = useAuth()
 
   const [compras, setCompras]         = useState([])
@@ -107,17 +110,17 @@ const Compras = () => {
   // para no pisar lo que eligio.
   const [filtros, setFiltros] = useState({ desde: '', hasta: '', proveedor: '', periodo: '' })
 
-  const cargarDatos = async () => {
-    const [compRes, prodRes, provRes] = await Promise.all([
-      api.get('/compras'),
-      api.get('/productos'),
-      api.get('/proveedores')
-    ])
+  const cargarDatos = () => Promise.all([
+    api.get('/compras'),
+    api.get('/productos'),
+    api.get('/proveedores')
+  ]).then(([compRes, prodRes, provRes]) => {
     setCompras(compRes.data)
     setProductos(prodRes.data.filter(p => p.activo === 1))
     setProveedores(provRes.data.filter(p => p.activo === 1))
-    setCargando(false)
-  }
+  }).catch(err => {
+    setError(err.response?.data?.error || 'No se pudieron cargar las compras')
+  }).finally(() => setCargando(false))
 
   useEffect(() => { cargarDatos() }, [])
 
@@ -245,10 +248,22 @@ const Compras = () => {
               ...item,
               producto_id,
               presentation_id: presDefecto?.id || '',
-              precio_unitario: presDefecto?.precio_compra || producto?.precio_compra || ''
+              precio_unitario: presDefecto?.precio_compra || ((producto?.precio_compra || 0) * contenido(presDefecto)) || ''
             }
           : item
       )
+    }))
+  }
+
+  const seleccionarPresentacion = (idx, producto, id) => {
+    const presentacion = producto.presentaciones?.find(p => p.id === Number(id))
+    setForm(prev => ({
+      ...prev,
+      items: prev.items.map((item, i) => i === idx ? {
+        ...item,
+        presentation_id: id,
+        precio_unitario: presentacion?.precio_compra || (producto.precio_compra * contenido(presentacion)) || ''
+      } : item)
     }))
   }
 
@@ -264,11 +279,14 @@ const Compras = () => {
 
     setGuardando(true)
     try {
-      await api.post('/compras', {
+      await operar('POST', '/compras', {
         proveedor_id:             form.proveedor_id || null,
         usuario_id:               usuario.id,
         numero_factura_proveedor: form.numero_factura_proveedor || null,
         items: itemsValidos.map(i => ({
+          unidad_inventario: !i.presentation_id,
+          contenido_esperado: contenido(productos.find(p => p.id === Number(i.producto_id))
+            ?.presentaciones?.find(p => p.id === Number(i.presentation_id))),
           producto_id:     Number(i.producto_id),
           presentation_id: i.presentation_id ? Number(i.presentation_id) : null,
           cantidad:        Number(i.cantidad),
@@ -515,6 +533,9 @@ const Compras = () => {
                       {item.presentacion_nombre && <span> · </span>}
                       {item.cantidad} × {formatGs(item.precio_unitario)}
                     </p>
+                    {item.cantidad_base != null && <p className="text-xs text-gray-600">
+                      Ingresado al stock: {formatoCantidad(item.cantidad_base)}
+                    </p>}
                   </div>
                   <p className="font-medium">{formatGs(item.subtotal)}</p>
                 </div>
@@ -587,7 +608,7 @@ const Compras = () => {
                     <span className="col-span-3">Producto</span>
                     <span className="col-span-2">Presentación</span>
                     <span className="col-span-2">Cantidad</span>
-                    <span className="col-span-2">Precio compra</span>
+                    <span className="col-span-2">Costo por presentación</span>
                     <span className="col-span-2 text-right">Subtotal</span>
                     <span className="col-span-1" />
                   </div>
@@ -595,6 +616,7 @@ const Compras = () => {
                   {form.items.map((item, idx) => {
                     const prod = productos.find(p => p.id === Number(item.producto_id))
                     const presentaciones = prod?.presentaciones || []
+                    const presentacion = presentaciones.find(p => p.id === Number(item.presentation_id))
                     return (
                       <div key={idx} className="grid grid-cols-12 gap-2 items-center">
                         <div className="col-span-3">
@@ -607,15 +629,15 @@ const Compras = () => {
                         <div className="col-span-2">
                           <select
                             value={item.presentation_id}
-                            onChange={e => actualizarItem(idx, 'presentation_id', e.target.value)}
+                            aria-label="Presentación comprada"
+                            onChange={e => seleccionarPresentacion(idx, prod, e.target.value)}
                             className="w-full border border-gray-300 rounded-lg px-2 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
                             disabled={!prod}
                           >
-                            {presentaciones.length === 0 ? (
-                              <option value="">Unidad</option>
-                            ) : presentaciones.map(pres => (
+                            <option value="">{stockCompartido(1, prod)} de inventario</option>
+                            {presentaciones.map(pres => (
                               <option key={pres.id} value={pres.id}>
-                                {pres.nombre} ({pres.unidades_por_paquete} {prod?.unidad || 'u'})
+                                {opcionPresentacion(pres, prod)}
                               </option>
                             ))}
                           </select>
@@ -636,7 +658,7 @@ const Compras = () => {
                             inputMode="decimal"
                             value={item.precio_unitario}
                             onChange={e => actualizarItem(idx, 'precio_unitario', numeroDecimal(e.target.value))}
-                            placeholder="Precio compra"
+                            placeholder="Costo por presentación"
                             className="w-full border border-gray-300 rounded-lg px-2 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
                           />
                         </div>
@@ -655,6 +677,13 @@ const Compras = () => {
                             >✕</button>
                           )}
                         </div>
+                        {prod && Number(item.cantidad) > 0 && (
+                          <p className="col-span-12 px-1 text-xs text-gray-600">
+                            Ingresan {stockCompartido(Number(item.cantidad) * contenido(presentacion), prod)}
+                            {Number(item.precio_unitario) > 0 && ' · ' + formatGs(Number(item.precio_unitario) / contenido(presentacion))
+                              + ' por ' + stockCompartido(1, prod)}
+                          </p>
+                        )}
                       </div>
                     )
                   })}

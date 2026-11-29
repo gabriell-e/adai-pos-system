@@ -1,8 +1,8 @@
 const router = require('express').Router({ mergeParams: true })
 const ctrl = require('../controllers/presentaciones.controller')
-const { verificarToken, soloAdmin } = require('../middlewares/auth.middleware')
+const { verificarToken, permitir, soloAdmin } = require('../middlewares/auth.middleware')
 
-router.use(verificarToken)
+router.use(verificarToken, permitir('catalogo.leer'))
 
 router.get('/',                        ctrl.getAllByProduct)
 router.post('/',             soloAdmin, ctrl.create)

@@ -1,3 +1,4 @@
+const fs = require('node:fs')
 /**
  * Aviso por correo de que el respaldo de la nube se hizo bien.
  *
@@ -26,18 +27,25 @@ try {
 
 const archivo   = process.argv[2] || '(sin nombre)'
 const ventas    = process.argv[3] || '0'
-const verificado = String(process.argv[4]) === 'true'
+const verificado = String(process.argv[4]).toLowerCase() === 'true'
 
 const main = () => {
-  const db = new Database(path.join(SERVER, 'adai.db'), { readonly: true, fileMustExist: true })
-
-  const c = db.prepare('SELECT * FROM configuracion_backup WHERE id = 1').get()
-  const cfg = db.prepare('SELECT razon_social FROM configuracion LIMIT 1').get()
-  db.close()
+  const reserva = require(path.join(SERVER, 'utils', 'exclusion-mantenimiento'))(SERVER)
+  let db, c, cfg
+  try {
+    if (fs.existsSync(path.join(SERVER, 'recuperacion-activa'))) throw new Error('Restauración pendiente')
+    db = new Database(path.join(SERVER, 'adai.db'), { readonly: true, fileMustExist: true })
+    c = db.prepare('SELECT * FROM configuracion_backup WHERE id = 1').get()
+    cfg = db.prepare('SELECT razon_social FROM configuracion LIMIT 1').get()
+  } finally {
+    if (db) db.close()
+    reserva.close()
+  }
 
   const destinatarios = String(c?.email_destinatarios || '').split(',').map(s => s.trim()).filter(Boolean)
-  if (!c?.email_remitente || !c?.email_app_password || !destinatarios.length) {
-    console.log('correo no configurado, se omite el aviso')
+  if (!c?.aviso_email_activo || !c.email_remitente || !c?.email_app_password || !destinatarios.length) {
+    console.log('aviso por correo desactivado o sin configuración')
+    process.exitCode = 2
     return
   }
 
@@ -78,8 +86,14 @@ const main = () => {
   }).then(() => {
     console.log(`enviado a ${destinatarios.length} destinatario(s)`)
   }).catch(e => {
-    console.log(`fallo el envío: ${e.message}`)
+    console.log(`Falló el envío: ${e.code ?? e.name}`)
+    process.exitCode = 1
   })
 }
 
-try { main() } catch (e) { console.log(`error: ${e.message}`) }
+try {
+  main()
+} catch (e) {
+  console.log(`Falló el aviso: ${e.code ?? e.name}`)
+  process.exitCode = 1
+}

@@ -1,4 +1,5 @@
-import { useState, useEffect } from 'react'
+import useOperacion from '../../api/useOperacion'
+import { useState, useEffect, useCallback } from 'react'
 import api from '../../api/axios'
 import { useAuth } from '../../context/AuthContext'
 import { numeroDecimal } from '../../utils/validar'
@@ -12,6 +13,7 @@ const ICONOS = {
 }
 
 const Gastos = () => {
+  const operar = useOperacion()
   const { usuario } = useAuth()
   const esAdmin = usuario?.rol === 'admin'
 
@@ -29,40 +31,43 @@ const Gastos = () => {
   })
 
   const [form, setForm] = useState({
-    descripcion: '', monto: '', categoria: 'Otros'
+    descripcion: '', monto: '', categoria: 'Otros', medio: 'efectivo'
   })
 
-  const cargar = async () => {
-    try {
-      const params = {}
-      if (filtros.desde)    params.fecha_desde = filtros.desde
-      if (filtros.hasta)    params.fecha_hasta = filtros.hasta
-      if (filtros.categoria) params.categoria   = filtros.categoria
-      if (filtros.estado)   params.estado      = filtros.estado
-
-      const { data } = await api.get('/gastos', { params })
+  const cargar = useCallback((signal) => {
+    const params = {}
+    if (filtros.desde)    params.fecha_desde = filtros.desde
+    if (filtros.hasta)    params.fecha_hasta = filtros.hasta
+    if (filtros.categoria) params.categoria   = filtros.categoria
+    if (filtros.estado)   params.estado      = filtros.estado
+    return api.get('/gastos', { params, signal }).then(({ data }) => {
       setGastos(data.gastos)
       setResumen(data.resumen)
       setCategorias(data.categorias)
-    } catch (err) {
-      setError(err.response?.data?.error || 'Error al cargar los gastos')
-    } finally {
-      setCargando(false)
-    }
-  }
+    }).catch(err => {
+      if (!signal?.aborted) setError(err.response?.data?.error || 'Error al cargar los gastos')
+    }).finally(() => {
+      if (!signal?.aborted) setCargando(false)
+    })
+  }, [filtros])
 
-  useEffect(() => { cargar() }, [filtros])
+  useEffect(() => {
+    const controller = new AbortController()
+    cargar(controller.signal)
+    return () => controller.abort()
+  }, [cargar])
 
   const guardar = async () => {
     setGuardando(true); setError('')
     try {
-      await api.post('/gastos', {
+      await operar('POST', '/gastos', {
         descripcion: form.descripcion,
-        monto:       form.monto,
+        monto:       Number(form.monto),
         categoria:   form.categoria,
+        medio:       form.medio,
         usuario_id:  usuario?.id
       })
-      setForm({ descripcion: '', monto: '', categoria: 'Otros' })
+      setForm({ descripcion: '', monto: '', categoria: 'Otros', medio: 'efectivo' })
       setModal(false)
       await cargar()
     } catch (err) {
@@ -84,6 +89,16 @@ const Gastos = () => {
       setError(err.response?.data?.error || 'Error al anular')
     } finally {
       setAnulando(null)
+    }
+  }
+
+  const reintegrar = async gasto => {
+    if (!confirm('¿Confirmás que el dinero del gasto se reintegró por el medio original?')) return
+    try {
+      await operar('POST', `/gastos/${gasto.id}/reintegrar`, { confirmado: true })
+      await cargar()
+    } catch (err) {
+      setError(err.response?.data?.error || 'No se pudo registrar el reintegro')
     }
   }
 
@@ -222,7 +237,11 @@ const Gastos = () => {
                       {anulando === g.id ? 'Anulando...' : 'Anular'}
                     </button>
                   ) : g.estado === 'anulado' ? (
-                    <span className="text-xs text-gray-400">Anulado</span>
+                    <div className="space-y-1">
+                      <span className="text-xs text-gray-400">Anulado</span>
+                      {esAdmin && g.reintegro_pendiente === 1 && <button className="block ml-auto text-xs text-emerald-700"
+                        onClick={() => reintegrar(g)}>Registrar reintegro</button>}
+                    </div>
                   ) : null}
                 </td>
               </tr>
@@ -265,6 +284,16 @@ const Gastos = () => {
                   min="1"
                 />
               </div>
+              <label className="block text-sm">
+                Medio de pago
+                <select className="block border rounded px-2 py-1" value={form.medio}
+                  onChange={e => setForm(f => ({ ...f, medio: e.target.value }))}>
+                  <option value="efectivo">Efectivo</option>
+                  <option value="transferencia">Transferencia</option>
+                  <option value="qr">QR</option>
+                  <option value="debito">Débito</option>
+                </select>
+              </label>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Categoría</label>
                 <div className="grid grid-cols-4 gap-2">

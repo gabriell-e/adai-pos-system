@@ -1,5 +1,8 @@
 const { db } = require('../db')
+const { registrarCosto, revertirCostos } = require('../utils/costos-compra')
+const { ejecutarOperacion, errorOperacion } = require('../utils/operaciones')
 const { ahora } = require('../utils/fecha')
+const { descontarStock, movimientosOriginales } = require('../utils/stock')
 
 const calcularIVA = (subtotal, tasa) => {
   if (tasa === 10) {
@@ -71,17 +74,20 @@ const getById = (req, res) => {
 // ─── CREAR COMPRA ─────────────────────────────────────────────────────────────
 const crear = (req, res) => {
   const {
-    proveedor_id, usuario_id,
-    numero_factura_proveedor, items
-  } = req.body
-
-  if (!items || items.length === 0)
-    return res.status(400).json({ error: 'La compra debe tener al menos un producto' })
-  if (!usuario_id)
-    return res.status(400).json({ error: 'El usuario es obligatorio' })
+    proveedor_id,
+    numero_factura_proveedor, items, motivo_reposicion
+  } = req.body ?? {}
+  const usuario_id = req.usuario.id
 
   try {
-    const realizarCompra = db.transaction(() => {
+    const resultado = ejecutarOperacion(req, 'compras.crear', () => {
+      if (!Array.isArray(items) || items.length === 0)
+        throw errorOperacion(400, 'La compra debe tener al menos un producto')
+
+      if (motivo_reposicion != null && (typeof motivo_reposicion !== 'string' ||
+          !motivo_reposicion.trim() || motivo_reposicion.length > 180))
+        throw errorOperacion(400, 'Escribí un motivo de hasta 180 caracteres')
+      const motivoMovimiento = motivo_reposicion ? 'Compra desde reposición · ' + motivo_reposicion.trim() : 'Compra registrada'
 
       // 1. Calcular totales
       let subtotal_gravado_10 = 0
@@ -92,7 +98,8 @@ const crear = (req, res) => {
       let total  = 0
 
       const itemsCalculados = items.map(item => {
-        if ((!item.producto_id && !item.presentation_id) || !item.cantidad || !item.precio_unitario)
+        if ((!item?.producto_id && !item?.presentation_id) || !Number.isFinite(item.cantidad) || item.cantidad <= 0
+            || !Number.isFinite(item.precio_unitario) || item.precio_unitario <= 0)
           throw new Error('Cada item requiere producto_id o presentation_id, cantidad y precio_unitario')
 
         let productoId = item.producto_id
@@ -109,6 +116,8 @@ const crear = (req, res) => {
           `).get(presentacionId)
           if (!pres)
             throw new Error(`Presentación ID ${presentacionId} no encontrada`)
+          if (item.producto_id != null && Number(item.producto_id) !== pres.producto_id)
+            throw errorOperacion(400, 'La presentación no pertenece al producto')
           productoId = pres.producto_id
           unidadesPorPaquete = pres.unidades_por_paquete
           item.producto_id = productoId
@@ -121,7 +130,7 @@ const crear = (req, res) => {
           throw new Error(`Producto ID ${productoId} no encontrado o inactivo`)
 
         // Si no se especificó presentación, usar la de compra por defecto
-        if (!presentacionId) {
+        if (!presentacionId && item.unidad_inventario !== true) {
           const presDefecto = db.prepare(`
             SELECT id, unidades_por_paquete FROM presentaciones_producto
             WHERE producto_id = ? AND es_compra_defecto = 1 LIMIT 1
@@ -132,7 +141,17 @@ const crear = (req, res) => {
           }
         }
 
+        if (item.contenido_esperado != null && item.contenido_esperado !== unidadesPorPaquete)
+          throw errorOperacion(409, 'Cambió el contenido de la presentación. Volvé a cargar el producto antes de comprar.')
+        if (motivo_reposicion && (producto.unidad === 'unidad' || unidadesPorPaquete !== 1) && !Number.isInteger(item.cantidad))
+          throw errorOperacion(400, 'La presentación se repone en cantidades enteras')
+
         const subtotal = item.precio_unitario * item.cantidad
+        const cantidadBase = item.cantidad * unidadesPorPaquete
+        const costoBase = item.precio_unitario / unidadesPorPaquete
+        if (!Number.isFinite(cantidadBase) || cantidadBase <= 0 || !Number.isFinite(costoBase)
+            || costoBase <= 0 || !Number.isSafeInteger(Math.round(total + subtotal)))
+          throw new Error('La cantidad o el importe de la compra es inválido')
         const { gravado, iva, exento } = calcularIVA(subtotal, producto.tasa_iva)
 
         if (producto.tasa_iva === 10) {
@@ -184,37 +203,39 @@ const crear = (req, res) => {
       // 3. Insertar detalle + actualizar stock + movimientos
       const stmtDetalle    = db.prepare(`
         INSERT INTO detalle_compra
-          (compra_id, producto_id, presentacion_id, cantidad, precio_unitario, tasa_iva, monto_iva, subtotal)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          (compra_id, producto_id, presentacion_id, cantidad, precio_unitario, tasa_iva, monto_iva, subtotal, cantidad_base)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
       const stmtStock      = db.prepare(`
-        UPDATE productos SET stock = stock + ?, precio_compra = ? WHERE id = ?
+        UPDATE productos SET stock = stock + ? WHERE id = ?
       `)
       const stmtMovimiento = db.prepare(`
         INSERT INTO movimientos_stock
           (producto_id, usuario_id, tipo, cantidad, referencia_tipo, referencia_id, motivo, creado_en)
-        VALUES (?, ?, 'entrada', ?, 'compra', ?, 'Compra registrada', ?)
+        VALUES (?, ?, 'entrada', ?, 'compra', ?, ?, ?)
       `)
 
       for (const item of itemsCalculados) {
         const unidadesBase = item.cantidad * item.unidades_por_paquete
         stmtDetalle.run(
           compra_id, item.producto_id, item.presentacion_id, item.cantidad,
-          item.precio_unitario, item.tasa_iva, item.monto_iva, item.subtotal
+          item.precio_unitario, item.tasa_iva, item.monto_iva, item.subtotal, unidadesBase
         )
         // Actualiza stock en unidades base Y precio de compra con el último precio pagado
-        stmtStock.run(unidadesBase, item.precio_unitario, item.producto_id)
-        stmtMovimiento.run(item.producto_id, usuario_id, unidadesBase, compra_id, ahora())
+        stmtStock.run(unidadesBase, item.producto_id)
+        registrarCosto(compra_id, 'productos', item.producto_id, item.precio_unitario / item.unidades_por_paquete)
+        if (item.presentacion_id)
+          registrarCosto(compra_id, 'presentaciones_producto', item.presentacion_id, item.precio_unitario)
+        stmtMovimiento.run(item.producto_id, usuario_id, unidadesBase, compra_id, motivoMovimiento, ahora())
       }
 
       return { compra_id, total, iva_10, iva_5 }
     })
 
-    const resultado = realizarCompra()
     res.status(201).json({ mensaje: 'Compra registrada exitosamente', ...resultado })
 
   } catch (err) {
-    res.status(400).json({ error: err.message })
+    res.status(err.status ?? 400).json({ error: err.message })
   }
 }
 
@@ -226,22 +247,9 @@ const anular = (req, res) => {
       if (!compra) throw new Error('Compra no encontrada')
       if (compra.estado === 'anulada') throw new Error('La compra ya está anulada')
 
-      const detalle = db.prepare(`
-        SELECT dc.*, COALESCE(pp.unidades_por_paquete, 1) AS unidades_por_paquete
-        FROM detalle_compra dc
-        LEFT JOIN presentaciones_producto pp ON dc.presentacion_id = pp.id
-        WHERE dc.compra_id = ?
-      `).all(req.params.id)
+      const detalle = movimientosOriginales('compra', 'entrada', compra.id)
 
       // Verificar que haya stock suficiente para revertir
-      for (const item of detalle) {
-        const unidadesBase = item.cantidad * item.unidades_por_paquete
-        const producto = db.prepare('SELECT stock, nombre FROM productos WHERE id = ?').get(item.producto_id)
-        if (producto.stock < unidadesBase)
-          throw new Error(`Stock insuficiente para revertir "${producto.nombre}". Stock actual: ${producto.stock}`)
-      }
-
-      const stmtStock      = db.prepare('UPDATE productos SET stock = stock - ? WHERE id = ?')
       const stmtMovimiento = db.prepare(`
         INSERT INTO movimientos_stock
           (producto_id, usuario_id, tipo, cantidad, referencia_tipo, referencia_id, motivo, creado_en)
@@ -249,19 +257,20 @@ const anular = (req, res) => {
       `)
 
       for (const item of detalle) {
-        const unidadesBase = item.cantidad * item.unidades_por_paquete
-        stmtStock.run(unidadesBase, item.producto_id)
-        stmtMovimiento.run(item.producto_id, compra.usuario_id, unidadesBase, compra.id, ahora())
+        const unidadesBase = item.cantidad
+        descontarStock(item.producto_id, unidadesBase)
+        stmtMovimiento.run(item.producto_id, req.usuario.id, unidadesBase, compra.id, ahora())
       }
 
+      revertirCostos(compra.id)
       db.prepare('UPDATE compras SET estado = ? WHERE id = ?').run('anulada', req.params.id)
     })
 
-    anularCompra()
+    anularCompra.immediate()
     res.json({ mensaje: 'Compra anulada correctamente' })
 
   } catch (err) {
-    res.status(400).json({ error: err.message })
+    res.status(err.status ?? 400).json({ error: err.message })
   }
 }
 

@@ -1,11 +1,23 @@
 require('dotenv').config()
 
+const secreto = process.env.JWT_SECRET?.trim()
+if (!secreto || ['tu_secreto_aqui', 'cambiar_por_clave_segura', 'adai_secret_dev'].includes(secreto)) {
+  console.error('Configurá JWT_SECRET con un valor privado antes de iniciar ADAI.')
+  process.exit(1)
+}
+
 // Tiene que ir antes de cualquier require que toque la base:
 // si ya hay otro servidor corriendo, se frena acá y no se daña nada.
 require('./utils/instancia.unica')()
 
 const express = require('express')
 const path    = require('path')
+const recuperacion = require('./utils/recuperacion')
+const rutaDb = path.join(__dirname, 'adai.db')
+if (require('node:fs').existsSync(recuperacion.carpetaActiva(rutaDb))) {
+  const mantenimiento = require('./utils/exclusion-mantenimiento')(__dirname, true)
+  try { recuperacion.recuperarPendiente(rutaDb) } finally { mantenimiento.close() }
+}
 const cors    = require('cors')
 const { init } = require('./db')
 
@@ -14,6 +26,11 @@ const PORT = process.env.PORT
 
 app.use(cors())
 app.use(express.json())
+const backupService = require('./services/backup.service')
+app.use('/api', (req, res, next) => {
+  if (backupService.enRestauracion()) return res.status(503).json({ error: 'Restauración en curso. Esperá el reinicio.' })
+  next()
+})
 
 // Inicializar BD
 init()
@@ -30,6 +47,7 @@ app.use('/api/ventas',        require('./routes/ventas.routes'))
 app.use('/api/compras', require('./routes/compras.routes'))
 app.use('/api/caja', require('./routes/caja.routes'))
 app.use('/api/consumo', require('./routes/consumo.routes'))
+app.use('/api/dashboard', require('./routes/dashboard.routes'))
 app.use('/api/reportes',   require('./routes/reportes.routes'))
 app.use('/api/respaldos',  require('./routes/respaldos.routes'))
 app.use('/api/gastos',     require('./routes/gastos.routes'))
@@ -66,13 +84,12 @@ app.use(express.static(distDir, {
 // Cualquier ruta que no sea API devuelve el index.html (para que funcione el
 // router del lado del cliente). Siempre sin caché, por lo mismo de arriba.
 app.use((req, res, next) => {
-  if (req.path.startsWith('/api/')) return next()
+  if (!['GET', 'HEAD'].includes(req.method) || /^\/(?:api|assets)(?:\/|$)/i.test(req.path)) return next()
   res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate')
   res.sendFile(path.join(distDir, 'index.html'))
 })
 
 // Respaldos automáticos
-const backupService = require('./services/backup.service')
 backupService.iniciarProgramacion()
 
 app.listen(PORT, () => {

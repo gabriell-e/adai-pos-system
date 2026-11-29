@@ -1,405 +1,124 @@
 # AGENTS.md
 
-Contexto del proyecto para cualquier agente (o persona) que trabaje acá.
-Leelo antes de tocar nada: buena parte de los errores que ya se cometieron en
-este repo son evitables con las reglas de esta primera sección.
+Contexto del proyecto para cualquier agente o persona que trabaje acá.
 
----
+## Reglas aplicables
+
+- Al iniciar, leé las reglas globales de Development Workflow (DW) en `../../development-workflow/rules/AGENTS.md`, ruta relativa a la carpeta de este `AGENTS.md`. La fuente canónica es `rules/AGENTS.md` del repositorio Development Workflow, **v0.1 aprobada el 2026-11-27**, presente en el commit `71be2ca`.
+- Si el checkout de DW está en otra ubicación, resolvé `rules/AGENTS.md` desde la raíz de DW facilitada para esa sesión. La ruta relativa corresponde a la disposición de carpetas usada aquí.
+- Leé este archivo y el [HANDOFF vigente](HANDOFF.md). Consultá [LEARNING](LEARNING.md) por tema cuando necesites antecedentes técnicos.
 
 ## 1. Qué es esto
 
-**Adai POS System**: punto de venta para despensas y comercios chicos en
-Paraguay. Corre en un solo local, en un solo PC, y está **en producción real**
-en un cliente. No es un maqueta: los datos de `server/adai.db` son reales
-(clientes con nombre, deudas, ventas, timbrados) y no se pueden perder.
+**Adai POS System** es un punto de venta para despensas y comercios chicos
+en Paraguay. La documentación operativa registra su uso en producción
+en un local y en un solo PC. Tratá la base de ese local como datos reales.
 
-Cubre el ciclo completo del negocio: compra a proveedores, venta con factura
-paraguaya, control de stock transaccional, caja diaria, fiado a clientes,
-consumo propio, gastos personales, reportes con Excel y respaldos automáticos.
+Cubre compras, ventas comerciales, registro de comprobantes preimpresos, inventario y stock transaccional,
+caja diaria, fiado, consumo propio, gastos, reportes Excel y respaldos.
 
 ### Stack
 
-| Capa        | Tecnología                    | Notas                                          |
-|-------------|-------------------------------|------------------------------------------------|
-| Frontend    | React 19 + Vite 8             | `client/`                                      |
-| Routing     | React Router 7                | SPA con rutas protegidas por rol               |
-| Estilos     | Tailwind CSS 4                | Utility-first, sin CSS extra                   |
-| HTTP        | Axios                         | Interceptor JWT + manejo de 401/403            |
-| Gráficas    | Recharts 3                    | Solo se cargan cuando se abren las graphingas   |
-| Backend     | Node.js + Express 5            | `server/`, CommonJS (`"type": "commonjs"`)      |
-| Base        | SQLite + better-sqlite3       | **Síncrona**, sin servidor, archivo único       |
-| Auth        | JWT + bcryptjs                | Token de 12 h, passwords hasheados              |
-| Excel       | xlsx 0.18                     | Exportación de reportes                        |
-| Backups     | better-sqlite3 `db.backup()`  | Local + Google Drive con rclone                |
-
-Zona horaria: `America/Asuncion`, seteada en `server/.env` (`TZ=America/Asuncion`).
+| Capa | Tecnología | Ubicación y función |
+| --- | --- | --- |
+| Frontend | React 19, Vite 8, React Router 7, Tailwind CSS 4, Recharts 3 | SPA ESM en `client/`. Las gráficas se cargan al abrirlas. |
+| HTTP y sesión | Axios, JWT, bcryptjs | Axios usa `/api` y cierra la sesión ante un 401 fuera del login. Express verifica el JWT de 12 h, la época de sesión y el rol vigente de un usuario activo. |
+| Backend | Node.js y Express 5, CommonJS | `server/index.js` monta 14 módulos de API, sirve el cliente compilado y programa respaldos. |
+| Persistencia | SQLite y better-sqlite3 | `server/db.js` abre `server/adai.db` en WAL, con claves foráneas activas. Las operaciones son síncronas, con API de respaldo asíncrona. |
+| Reportes y respaldos | xlsx, nodemailer, PowerShell y rclone | Exportación Excel, respaldos locales con `db.backup()`, avisos por correo y tarea independiente para Drive. |
 
 ### Estructura
 
-```
-adai-pos-system/
-├── AGENTS.md              ← este archivo
-├── README.md              documentación para usuarios finales
-├── iniciar.bat            arranque en Windows (abre el servidor en otra ventana)
-├── client/                frontend React
-│   └── src/
-│       ├── api/axios.js
-│       ├── components/    Layout.jsx (sidebar por rol), PrivateRoute.jsx
-│       ├── context/       AuthContext.jsx
-│       ├── pages/         una carpeta por módulo
-│       └── utils/         buscar.js, validar.js, useFormValidacion.js
-├── server/
-│   ├── index.js           Express, rutas, sirve client/dist
-│   ├── db.js              conexión + schema + índices + ALTERs idempotentes
-│   ├── controllers/       14 controladores (uno por módulo)
-│   ├── routes/            14 archivos de rutas
-│   ├── middlewares/       auth.middleware.js (verificarToken, soloAdmin)
-│   ├── services/          backup.service.js
-│   ├── utils/             fecha.js, texto.js, instancia.unica.js
-│   ├── migrations/        001_mejoras.js
-│   ├── seeders/           seed.js (demo), seed.produccion.js
-│   └── adai.db            ← LA BASE. Nunca se commitea.
-├── scripts/               migrar-produccion.js, migrar-presentaciones.js
-└── respaldos/nube/        PowerShell + rclone para Google Drive
-```
+- `client/src/main.jsx` y `App.jsx` montan el cliente y las rutas. `context/` lleva la sesión, `components/` incluye el menú por rol y `pages/` agrupa los módulos.
+- `server/routes/`, `controllers/` y `middlewares/` exponen la API, aplican reglas de negocio y controlan el acceso. `server/services/backup.service.js` gestiona respaldos locales.
+- `server/migrations/`, `server/seeders/` y `scripts/` contienen operaciones sobre datos. `iniciar.bat` inicia el servidor en Windows y [respaldos/nube](respaldos/nube/LEEME.md) documenta la tarea de Drive.
+- La zona horaria es `America/Asuncion`. Usá [server/.env.example](server/.env.example) para configurar `PORT`, `JWT_SECRET` y `TZ` en el entorno que corresponda.
 
----
+## 2. Comandos que deben devolver el control a la terminal
 
-## 2. Comandos que NUNCA deben quedar esperando
+- Desde el runner del agente, arrancá el servidor en un proceso desacoplado. En PowerShell, la práctica registrada usa `Win32_Process.Create` con el directorio de trabajo `server/`. Evitá `Start-Process` con redirección a archivos en ese runner.
+- Antes de arrancar, identificá la instancia de ADAI por su PID y el puerto configurado. Si ya corre la instancia del entorno de prueba que necesitás, reutilizala. Identificá y cerrá de forma ordenada únicamente el proceso ADAI autorizado cuando haga falta detenerlo.
+- Verificá el arranque con un socket TCP de espera acotada, liberalo al terminar y consultá el log si falla. Usá llamadas cortas y evitá `-Wait`, `WaitForExit()` y esperas largas para procesos persistentes. Para la API, usá solicitudes con timeout.
+- En Windows, preferí un `.ps1` en el directorio temporal para pruebas de API y un `.js` temporal para SQL complejo. Evitá comillas anidadas, backticks y SQL complejo en `node -e`. Usá datos de prueba y mantené scripts y copias temporales fuera del árbol del proyecto.
 
-Este proyecto ya sufrió **corrupción de `server/adai.db`** por abrir la misma
-base en modo WAL desde varios procesos a la vez. Además de
-`server/utils/instancia.unica.js`, hay que respetar estas reglas al usar la
-terminal:
+## 3. Cliente: dos puertos
 
-1. **Nunca arrancar un servidor en primer plano.** Nada de `node index.js`,
-   `npm run dev` ni `npm start` directamente: la llamada queda esperando a que
-   el proceso termine y se cuelga hasta el timeout.
-
-   ```powershell
-   & { Get-Process node -EA SilentlyContinue | Stop-Process -Force -EA SilentlyContinue; Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = 'cmd.exe /c node index.js > %TEMP%\srv.log 2>&1'; CurrentDirectory = 'C:\Users\mosta\Desktop\Adai\adai-pos-system\server' } | Out-Null; Start-Sleep -Milliseconds 800; $tcp = New-Object System.Net.Sockets.TcpClient; $res = "no"; try { $tcp.Connect("127.0.0.1", 3001); $res = "3001 ok"; $tcp.Close() } catch {}; $tcp.Dispose(); $res } 2>&1 | Select-Object -Last 1
-   ```
-
-   Usar siempre `Win32_Process.Create` desacopla el proceso del runner, corta
-   la herencia de handles y evita que la herramienta se quede colgada.
-   **NO** usar `Start-Process` con redirección a archivos ni `Invoke-WebRequest`
-   para verificar el arranque: usar el socket TCP directo con `$tcp.Dispose()`
-   y liberar la conexión.
-
-2. **Nunca usar `-Wait`, `WaitForExit()` ni `Start-Sleep` largos** después de
-   arrancar algo. Para comprobar que arrancó: una sola petición HTTP con
-   timeout corto, o leer el log.
-
-3. **Timeout corto por defecto en llamadas de terminal** (10-30 s). Si algo
-   necesita más tiempo, es porque se está colgando.
-
-4. **Un solo proceso de servidor a la vez.** Antes de arrancar, comprobar:
-   ```powershell
-   (Get-Process node -EA SilentlyContinue | Measure-Object).Count
-   ```
-   Si ya hay procesos node, no arrancar otro: usar el que está.
-
-5. **Para pruebas de API, usar scripts de PowerShell en el temp**, no cadenas
-   largas de `Invoke-RestMethod` con comillas anidadas (PowerShell rompe los
-   acentos y las comillas). Escribir el script a archivo y ejecutarlo:
-   ```powershell
-   & powershell -NoProfile -File "$env:TEMP\prueba.ps1"
-   ```
-
-6. **Backticks y `\"` fallan en `node -e` bajo PowerShell.** Para consultas
-   SQL complejas, escribir un `.js` temporal y ejecutarlo con `node`.
-
-7. **Nunca editar la base mientras un proceso la tiene abierta.** Parar todo
-   (`Get-Process node | Stop-Process -Force`) antes de tocar `adai.db`, y
-   verificar después con `PRAGMA integrity_check`.
-
-8. **Los scripts de prueba que se escriben en el repo se borran al terminar.**
-   No dejar `verificar-*.js`, `probar-*.js` ni `copia-*.db` en el repo.
-
----
-
-## 3. Cliente: dos puertos, no confundir
-
-- `localhost:3001` (server) sirve **`client/dist`**, un build compilado. No lee
-  el código fuente, así que los cambios del cliente **no** aparecen hasta
-  recompilar.
-- `localhost:5173` (Vite) sí lee el código fuente y recarga solo.
-- Para trabajar: usar el 5173, o dejar `npm run build:watch` corriendo en
-  `client`, o correr `npm run build` en `client` antes de probar en el 3001.
-- Al tocar archivos de `client/`, terminar siempre con `npm run build`, o el
-  3001 queda sirviendo la versión anterior.
-- El `index.html` se manda con `no-store` y los bundles con hash con
-  `immutable`, para que el navegador no siga mostrando una versión vieja.
-
----
+- `localhost:5173` es el servidor de Vite en desarrollo. Sirve las fuentes y redirige `/api` al backend en `localhost:3001` según [vite.config.js](client/vite.config.js).
+- Express, en `localhost:3001` con la configuración de ejemplo, sirve `client/dist`. El HTML usa `no-store` y los archivos estáticos con hash reciben `immutable`.
+- Usá Vite o `npm run build:watch` en `client/` para iterar. Si cambiaste código o recursos del cliente, terminá la verificación con `npm run build` y comprobá la interfaz compilada en el puerto del backend. Reiniciá el servidor si cambió el backend.
 
 ## 4. Base de datos
 
-- `server/adai.db` está en **WAL** y **nunca** se commitea (`.gitignore` tiene
-  `*.db`, `*.db-wal`, `*.db-shm`).
-- Los respaldos se crean solo con `db.backup()`, **nunca** con `fs.copyFile`:
-  en WAL, copiar el archivo a mano puede dar una base incompleta.
-- `server/backups/` y `respaldos/nube/respaldos.log` están en `.gitignore`.
-- Recuperación probada: dejar un solo proceso, mover `adai.db`, `adai.db-wal` y
-  `adai.db-shm` a un lado, copiar un respaldo verificado con `integrity_check = ok`
-  a `adai.db`, y arrancar.
-- Quedan copias forenses en el repo (`adai.db.CORRUPTA_*`, `*.REVERTIDA_*`):
-  son el registro del incidente. **No borrarlas** sin hablarlo con el usuario.
-- `server/adai.lock` (PID del servidor) lo maneja `utils/instancia.unica.js`:
-  si hay otro proceso vivo con la base abierta, el nuevo se niega a arrancar.
-  Es la segunda barrera, no la primera: la primera es no abrirla a la vez.
-
-### Tablas
-
-`configuracion` (timbrado, numeración), `usuarios`, `categorias`, `productos`,
-`presentaciones_producto`, `clientes`, `proveedores`, `ventas`,
-`detalle_venta`, `compras`, `detalle_compra`, `movimientos_stock`, `caja`,
-`consumo_propio`, `gastos`, `configuracion_backup`, `respaldos`.
-
-### Cambios de esquema
-
-- `server/db.js` tiene los `CREATE TABLE IF NOT EXISTS` y **ALTERs idempotentes
-  envueltos en `try/catch`**: son la vía normal para agregar columnas. Al
-  agregar una columna nueva, hacer las dos cosas: el `ALTER` en `db.js` **y**
-  agregarla al `CREATE TABLE`, para que las bases nuevas la tengan de una.
-- `server/migrations/001_mejoras.js` (`npm run migrate`) es para lo que no
-  entra en `db.js`. **El usuario tiene que confirmar si producción ya corrió
-  la migración** antes de darla por aplicada.
-- `scripts/migrar-produccion.js` migra una base externa (recibe la ruta como
-  argumento) y deja un `.bak` al lado.
-
-### Índices
-
-`db.js` crea índices en `ventas`, `detalle_venta`, `detalle_compra`,
-`movimientos_stock`, `presentaciones_producto`, `consumo_propio`, `gastos` y
-`productos`. La base tiene miles de filas: **agregar un índice** si aparece
-una consulta que no lo usa.
-
-### Texto con acentos
-
-`norm(texto)` es una función SQL registrada en `db.js` que quita acentos y baja
-a minúsculas. El `LIKE` de SQLite solo ignora mayúsculas ASCII, no acentos:
-sin esto, "jose" nunca encuentra "José".
-
-```sql
-WHERE norm(c.nombre) LIKE ?
-```
-
-La lógica vive en **dos lugares** y si se cambia una hay que cambiar la otra:
-- servidor: `server/utils/texto.js` → `normalizarSql` (registrada como `norm`)
-- cliente: `client/src/utils/buscar.js` → `normalizar`
-
-El usuario escribe una vez y espera el mismo resultado en las dos pantallas.
-
----
+- Mantené una sola instancia del servidor por base. `server/utils/instancia.unica.js` toma una reserva SQLite antes de abrir la base de trabajo. Los scripts independientes pueden abrir la base por fuera de ese control.
+- Para ensayos que escriban datos, usá una base sintética o una copia de trabajo autorizada y aislada. Antes de intervenir sobre la base operativa, detené la instancia específica de ADAI y coordiná cualquier tarea de respaldo que use esa base.
+- Creá snapshots de una base en uso con `db.backup()`. Para una recuperación manual autorizada, comprobá el respaldo con `PRAGMA integrity_check`, preservá el conjunto original `adai.db`, `-wal` y `-shm` que exista, y reanudá con una sola instancia. Conservá las copias forenses `*.CORRUPTA_*` y `*.REVERTIDA_*`.
+- Tratá como privados la base, archivos WAL/SHM, copias forenses, respaldos, logs operativos, `.env` y credenciales de correo o Drive. Los archivos de adopción en la raíz contienen contexto apto para versionarse y omiten esos datos. Los scripts de respaldo y `.env.example` pueden versionarse.
+- Al agregar columnas, actualizá el `CREATE TABLE` para bases nuevas y el `ALTER TABLE` idempotente de `db.js` para bases existentes. Revisá los índices y el plan de consultas nuevas sobre tablas voluminosas. Confirmá con el usuario cualquier migración aplicada en producción. El estado de `001_mejoras.js` figura en [HANDOFF](HANDOFF.md).
 
 ## 5. Reglas de negocio
 
-### Facturación paraguaya
-- IVA **10%, 5% y exento**, con el **precio que incluye IVA**. Se extrae:
-  gravado 10% → `iva = subtotal / 11`; gravado 5% → `iva = subtotal / 21`;
-  exento → sin IVA. Ver `calcularIVA` en `server/controllers/ventas.controller.js`.
-- Numeración: `establecimiento-punto_expedicion-correlativo(7 dígitos)`, por
-  ejemplo `001-001-0001745`. Sale de la tabla `configuracion`
-  (`factura_desde`, `punto_expedicion`, `establecimiento`).
-- El timbrado y su vencimiento se configuran en la pantalla Configuración.
-
-### Ventas y medios de pago
-- `tipo_pago` ∈ `efectivo`, `transferencia`, `qr`, `debito`, `fiado`, `mixto`.
-- `condicion_venta` ∈ `contado`, `credito`.
-- **Pago mixto**: `pago_detalle` es un **texto JSON** con el reparto:
-  `[{ tipo: 'efectivo', monto: 5000 }, { tipo: 'fiado', monto: 3000 }]`.
-- El fiado de una mixta es **por monto total de la venta**, no por producto: el
-  cliente paga una parte y deja el resto como fiado.
-- En `mixto`, `monto_pagado` guarda **solo lo cobrado** (la parte no fiada).
-  El total de la venta es `monto_pagado + fiado`.
-- Una venta con fiado **siempre** necesita `cliente_id`.
-
-### Deuda de los clientes
-- `clientes.deuda_total` es la columna que se mantiene al crear, cobrar y
-  anular una venta.
-- La deuda pendiente real = ventas **totalmente fiadas** (`tipo_pago='fiado'`,
-  `fiado_pagada=0`, `estado='completada'`) **+ el fiado de las mixtas**
-  (`tipo_pago='mixto'`, `fiado_pagada=0`, `estado='completada'`, sumando solo
-  las entradas de `pago_detalle` con `tipo='fiado'`).
-- **Las ventas anuladas no son deuda.** Filtrar siempre por
-  `estado='completada'`.
-- Para leer el fiado de `pago_detalle`:
-  ```sql
-  SUM(json_extract(j.value, '$.monto')) FROM ventas v, json_each(v.pago_detalle) j
-  WHERE json_extract(j.value, '$.tipo') = 'fiado'
-  ```
-  **OJO**: `CAST(j.value AS REAL)` devuelve `0`, porque `j.value` es el objeto
-  JSON entero serializado, no el número. Hay que usar `json_extract`.
-  `json_each` es de la extensión JSON1, disponible en la versión de SQLite que
-  usa better-sqlite3 (3.53).
-- `fiado_pagada` es un flag de la venta completa, no un saldo parcial. Al
-  cobrar una mixta, `fiado_pagada = 1` y se descuenta **todo** el fiado de la
-  deuda del cliente.
-- El listado de Clientes **recalcula** la deuda en SQL en vez de confiar en la
-  columna: es más robusto si alguna vez se desincroniza. Las dos tienen que
-  dar lo mismo; si no, revisar la lógica del controller.
-
-### Stock
-- Toda venta, compra, consumo propio o anulación **descuenta stock dentro de
-  una transacción atómica** (`db.transaction`). Si algo falla, no se guarda
-  nada.
-- `movimientos_stock` es la auditoría: tipo (`entrada`, `salida`, `ajuste`),
-  `referencia_tipo` (`venta`, `compra`, `manual`) e `referencia_id`.
-- Los productos pueden tener **presentaciones** (paquetes) con
-  `unidades_por_paquete`; el stock se lleva en la **unidad base**.
-- `detalle_venta.precio_compra_unitario` guarda el costo del producto al
-  momento de la venta: es lo que permite calcular la ganancia real después.
-
-### Caja
-- Apertura con monto inicial, cierre con el resumen del día: total vendido,
-  efectivo esperado vs contado, costo de lo vendido, ganancia real.
-- Los **gastos personales** se descuentan del efectivo al cerrar la caja
-  (`caja.total_gastos`).
-- No se puede vender sin caja abierta.
-
-### Consumo propio
-- Productos que el dueño se lleva para uso personal: revierten stock y quedan
-  auditados.
-- Se valoran a **precio de compra** (es lo que sale de la caja), no a precio de
-  venta. El historial de consumo y el dashboard tienen que coincidir.
-
-### Gastos
-- Estados `registrado` / `anulado`. Los anulados no cuentan.
-- Se restan de la ganancia del día, igual que el consumo propio: el "resultado"
-  real del día es `Ventas - Costos - Gastos - Consumo propio`.
-
-### Roles
-- `admin` y `cajero`. `soloAdmin` (en `server/middlewares/auth.middleware.js`)
-  protege usuarios, categorías, configuración, reportes y respaldos.
-- El `Layout.jsx` arma el menú según el rol.
-
----
+- **Facturación.** Los precios incluyen IVA de 10 %, 5 % o exento. Usá la extracción de `calcularIVA` en guaraníes enteros y conservá el formato `establecimiento-punto_expedicion-correlativo` con siete dígitos para el correlativo. El timbrado y su vencimiento se configuran en Configuración.
+- **Ventas y fiado.** Requerí una caja abierta para vender y un `cliente_id` cuando quede cualquier saldo fiado. Mantené el reparto de un pago mixto en `pago_detalle` y guardá en `monto_pagado` la parte cobrada. Contá en la deuda las ventas completadas y pendientes, tanto las totalmente fiadas como la parte fiada de las mixtas. `fiado_pagada` marca el cobro completo del saldo de la venta. Si se cambia el flujo, comprobá que `clientes.deuda_total` coincida con lo que recalcula el listado.
+- **Stock.** Conservá transacciones atómicas para venta, compra, consumo y sus anulaciones, incluida la escritura de movimientos de auditoría. Llevá el stock en unidad base, convertí las presentaciones mediante `unidades_por_paquete` y preservá el costo histórico de cada detalle de venta.
+- **Caja, consumo y gastos.** Conservá el descuento de gastos registrados del efectivo esperado al cierre y su registro en `caja.total_gastos`. El consumo propio se valora a costo de compra y su anulación repone stock con un movimiento de auditoría. Excluí gastos anulados. La regla documentada para el resultado diario es ventas menos costo de mercadería, gastos y consumo. Consultá [HANDOFF](HANDOFF.md) antes de cambiarla o extenderla a otros reportes.
+- **Roles.** Usá los roles `admin` y `cajero`. Al modificar permisos, revisá tanto las rutas API y su middleware como el menú y las rutas de la SPA. La discrepancia actual de reportes y gastos figura en [HANDOFF](HANDOFF.md).
 
 ## 6. Convenciones de código
 
-- **Español** en comentarios, textos de la interfaz y mensajes de error.
-- **Comentarios que explican el porqué**, no el qué. Si el código ya se
-  entiende solo, el comentario no hace falta. Cuando un fix sea raro o
-  contraintuitivo, dejar escrito por qué se hizo así: es la mitad del valor.
-- Sin emojis en el código (salvo los que ya están en los `console.log` del
-  arranque).
-- El cliente es **ESM** (`"type": "module"`), el servidor es **CommonJS**.
-  No mezclar.
-- Imports de un solo uso: en el cliente se usa `import X from '...'`; en el
-  servidor `const X = require('...')`.
+- Usá español para comentarios, textos de interfaz y mensajes de error. Guardá los archivos en UTF-8. La convención local para código nuevo evita emojis, con la excepción ya existente en los mensajes de arranque.
+- Usá ESM con `import` en el cliente y CommonJS con `require` en el servidor.
+- Para cantidades y precios decimales, usá `type="text"`, `inputMode="decimal"` y `numeroDecimal` de [validar.js](client/src/utils/validar.js). Conservá la entrada con coma o punto.
+- Para búsquedas locales, usá `buscarProductos` o `buscarTexto` de [buscar.js](client/src/utils/buscar.js). Para listados SQL paginados, usá `norm()`. Si cambia la normalización de acentos y mayúsculas, sincronizá el helper del cliente con `normalizarSql` de [texto.js](server/utils/texto.js).
+- Mostrá guaraníes con el formato `Gs. 1.234.567` en `es-PY`. Para timestamps del servidor, reutilizá `ahora()` de [fecha.js](server/utils/fecha.js), que devuelve `YYYY-MM-DD HH:MM:SS` en hora de Asunción.
 
-### Decimales
-`client/src/utils/validar.js` → `numeroDecimal(valor)`.
+## 7. Desarrollo y verificación
 
-Los campos de cantidad y precio **NO pueden ser `type="number"`**: el
-navigator exige el punto como separador decimal, así que al escribir "1,5" (que
-es como se escribe acá) el valor queda vacío y no se puede cargar media
-tonelada ni medio kilo. Con `type="text"` + `inputMode="decimal"` el móvil
-muestra teclado numérico y la coma entra bien.
+| Directorio | Comandos definidos o documentados | Uso |
+| --- | --- | --- |
+| `server/` y `client/` | `npm ci` en cada uno | Instalación desde los lockfiles. Node.js 24 LTS verificado en Windows. |
+| `server/` | `npm run dev`, `npm start` | Express con Node. Desarrollo usa el modo watch nativo. Requieren configuración local y el módulo nativo SQLite. El arranque inicializa la base e intenta crear un respaldo. |
+| `client/` | `npm run dev`, `npm run build`, `npm run build:watch`, `npm run lint`, `npm run preview` | Vite, compilación, lint y vista del build. |
+| `server/` | `npm run build`, `npm run start:prod` | Compilar el cliente desde el servidor o compilarlo y luego iniciar Express. |
+| `server/` | `npm run seed`, `npm run seed:prod`, `npm run migrate` | Carga de demo, inicialización de producción y migración. Escriben datos o esquema. |
+| Raíz, en Windows | `iniciar.bat` | Abre una consola para ADAI y verifica `/api/ping` en el `PORT` configurado. |
 
-`numeroDecimal` acepta `"1,5"`, `"1.5"` y `"1,50"`, y descarta letras.
-Aplicado en Compras, Productos, NuevaVenta, Consumo, Gastos y Caja.
+- Para backend, verificá API y permisos con el entorno de prueba aislado. Un controller con `req` y `res` de prueba sirve para revisar lógica puntual, pero cargarlo puede abrir SQLite y omite los middleware de la API.
+- Verificá flujos de stock y fiado con alta y anulación, y cotejá saldos, movimientos e integridad de la copia después de operaciones sobre datos.
+- `npm test` en `server/` ejecuta pruebas HTTP y SQLite con Node. Copia el código a una carpeta temporal, limita el backend a loopback y bloquea SMTP. Construí el cliente antes para cubrir también el build servido por Express.
 
-### Buscadores
-- Cliente: `client/src/utils/buscar.js` → `buscarProductos()` y `buscarTexto()`.
-  Ordenan por prioridad (exacto > empieza > empieza por término > palabra > pegado
-  > código de barras), no por orden de llegada.
-- Servidor: `norm()` en SQL, para los listados paginados.
-- Al agregar un buscador nuevo, usar uno de los dos helpers, no un
-  `includes()` a secas.
+## Finanzas y mantenimiento
 
-### Formato de números
-`formatGs` en las páginas del cliente: `Gs. 1.234.567` con `toLocaleString('es-PY')`.
-Para fechas, `toLocaleString('sv-SE')` en el servidor (`server/utils/fecha.js`)
-da un `YYYY-MM-DD HH:MM:SS` ordenable lexicográficamente, que es lo que se
-compara contra `datetime('now','localtime')`.
+- Las ventas comerciales no emiten comprobantes fiscales. El registro
+  preimpreso requiere autorización del comercio, vigencia y rango de la serie.
+  Conservá la versión de configuración asociada a cada comprobante.
+- Los movimientos monetarios tienen sesión, medio, actor y referencia de
+  negocio. Compensá un movimiento solo después de confirmar que se devolvió
+  efectivamente el dinero. Los cierres nuevos se leen de la foto persistida.
+- Las operaciones de escritura críticas requieren Idempotency-Key UUID v4.
+  Verificá la autorización vigente antes de responder un replay y guardá
+  la respuesta dentro de la misma transacción de negocio.
+- El guard de instancia usa una base SQLite de reserva distinta de adai.db
+  y la restauración coordina un bloqueo de mantenimiento separado con los
+  lectores externos. Conservá el directorio del diario y la copia previa
+  hasta verificar la recuperación. Los scripts de migración requieren
+  una ventana sin instancia activa.
+- Los informes usan evidencia histórica. Cuando un costo o una cantidad
+  base no pueda atribuirse, marcá el resultado como indeterminado. Ejecutá
+  diagnosticar-historicos.js solo sobre un snapshot autorizado fuera del
+  directorio de operación.
 
----
-
-## 7. Cómo verificar un cambio
-
-1. **Cliente**: `cd client && npm run build` (obligatorio si se tocó `client/`).
-   Después, reiniciar el server y abrir `localhost:3001`.
-2. **Backend**: probar la API. Para no depender de login, se puede invocar el
-   controller con un `req`/`res` falso en un `.js` temporal (y borrarlo después).
-3. **Base**: para tocar datos, trabajar sobre una **copia** de la base, nunca
-   sobre `adai.db` con el servidor corriendo.
-4. **SQL en PowerShell**: nada de `node -e` con SQL complejo. Escribir un `.js`
-   temporal y ejecutarlo con `node`.
-5. Al terminar, **borrar los scripts de prueba**.
-
----
+- Las presentaciones comparten el saldo del producto. Registrá el
+  equivalente en unidades de inventario al crear compras, ventas y
+  reposiciones. Usá cantidades históricas al revertir una operación.
+- Para ensayar actualizaciones, ejecutá `scripts/ensayar-migracion.js`
+  sobre un snapshot SQLite autorizado. Conservá bases e informe fuera
+  del repositorio. El inicializador admite una conexión aislada.
 
 ## 8. Commits y despliegue
 
-- Rama única: `main`. `origin` es `github.com/gabriell-e/adai-pos-system.git`.
-- Mensajes de commit en **español**, en imperativo, describiendo el porqué:
-  ```
-  Clientes: la deuda ahora incluye el fiado de las ventas mixtas
+- La rama habitual es `main`, con seguimiento de `origin/main`. Para commits autorizados, usá mensajes en español, con verbo de acción y el motivo del cambio cuando aporte contexto.
+- Prepará y verificá el build cuando cambie el cliente. `client/dist` está ignorado y el procedimiento documentado lo recompila en el equipo del local. El alcance de una eventual entrega de binarios se decide con el usuario.
+- Para una actualización autorizada en el PC del local, detené ADAI, traé la versión acordada, prepará dependencias si corresponde, compilá en `client/` si cambió el frontend y reiniciá con `iniciar.bat`. Confirmá el puerto y que la interfaz sirva el build esperado.
 
-  El listado recalculaba la deuda con condicion_venta = 'credito', asi que las
-  ventas mixtas con resto fiado no contaban y esos clientes aparecian en 0.
-  ```
-- **No comitear ni pushear sin que el usuario lo pida.** Cuando lo pida, va
-  todo junto: código + build si el cliente cambió.
-
-### Actualizar producción (en el PC del cliente)
-
-```powershell
-# 1. parar el servidor (cerrar la ventana o Ctrl+C)
-# 2. bajar los cambios
-git pull origin main
-# 3. si cambió el cliente, recompilar
-cd client
-npm install
-npm run build
-cd ..
-# 4. reiniciar
-iniciar.bat
-```
-
-`iniciar.bat` abre el servidor en otra ventana (con `chcp 65001` para que los
-acentos no salgan rotos) y verifica el puerto 3001.
-
-**Si cambió el backend, reiniciar es obligatorio.** Si cambió el cliente, el
-`npm run build` es obligatorio: si no, el 3001 sigue sirviendo la versión
-anterior sin avisar.
-
----
-
-## 9. Deuda técnica conocida y cosas pendientes
-
-- **`xlsx@0.18.5`** tiene una vulnerability alta sin parche publicado (SheetJS
-  dejó de publicar en npm). No se puede corregir sin cambiar de librería o
-  dejar de exportar a `.xlsx` y usar CSV. Decidirlo con el usuario.
-- **Respaldo a Google Drive** (`respaldos/nube/`): los scripts están escritos
-  pero la prueba end-to-end necesita `rclone` configurado y el OAuth de la
-  cuenta de Drive. Falta esa validación en la máquina real.
-- **`npm run migrate` en producción**: no está confirmado que se haya corrido
-  la migración `001_mejoras.js` en el PC del cliente. Preguntar antes de
-  darla por aplicada.
-- **`iniciar.bat`** tiene los glifos `✓`/`✗` guardados en UTF-8: se ven bien con
-  `chcp 65001`, pero desde algunos editores se ven rotos. No es un bug de
-  runtime.
-- No hay tests automatizados (`npm test` no existe en el servidor). La
-  verificación es manual: build + API + base de copia.
-
----
-
-## 10. Errores que ya se cometieron (no repetirlos)
-
-- **Corruptionar `adai.db`** abriendo la base en WAL desde dos procesos.
-  → Un solo servidor, y `instancia.unica.js` como segunda barrera.
-- **Probar contra el 3001 sin compilar el cliente** y creer que el cambio no
-  funciona. → `npm run build` siempre.
-- **Cerrar la terminal del agente con el server en primer plano** y que la
-  herramienta se cuelgue hasta el timeout. → Patrón WMI de la sección 2.
-- **Dejar scripts y copias de base tirados en el repo.** → Borrarlos.
-- **Contar las ventas anuladas como deuda del cliente.** → Filtrar por
-  `estado='completada'`.
-- **Usar `CAST(j.value AS REAL)` sobre `pago_detalle`** y obtener `0` en
-  silencio. → `json_extract(j.value, '$.monto')`.
-- **Escribir acentos rotos** en archivos `.js`/`.jsx` (el repo tiene
-  algunos con la codificación mal). Si al escribir un archivo los acentos
-  salen como `?` o como un rombo, es que se guardó en ANSI: hay que escribir en UTF-8.
+Los pendientes operativos y las discrepancias están en [HANDOFF](HANDOFF.md).
+Los incidentes y la evidencia técnica que conviene conservar están en [LEARNING](LEARNING.md).

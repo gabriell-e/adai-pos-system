@@ -1,14 +1,12 @@
+import { completas, contenido, stockCompartido } from '../../utils/presentaciones'
+import IndicadoresFinancieros from '../../components/IndicadoresFinancieros'
 import { useState, useEffect, useCallback, useMemo } from 'react'
-import { Link } from 'react-router-dom'
-import api from '../../api/axios'
+import api, { descargarArchivo } from '../../api/axios'
 import { puntuarProducto } from '../../utils/buscar'
 
 const formatGs = n => `Gs. ${Number(n || 0).toLocaleString('es-PY')}`
-const toLocalDate = (d) => {
-  const dd = new Date(d)
-  dd.setMinutes(dd.getMinutes() - dd.getTimezoneOffset())
-  return dd.toISOString().slice(0, 10)
-}
+const hoyAsuncion = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Asuncion' })
+const fechaCivil = d => d.toISOString().slice(0, 10)
 
 const Reportes = () => {
   const [tab, setTab] = useState('ventas')
@@ -43,11 +41,10 @@ const Reportes = () => {
 }
 
 function VentasTab({ cargando, setCargando, setErrorMsj }) {
-  const [fechaDesde, setFechaDesde] = useState(toLocalDate(new Date()))
-  const [fechaHasta, setFechaHasta] = useState(toLocalDate(new Date()))
+  const [fechaDesde, setFechaDesde] = useState(hoyAsuncion)
+  const [fechaHasta, setFechaHasta] = useState(hoyAsuncion)
   const [tipoPagoFiltro, setTipoPagoFiltro] = useState('')
   const [data, setData] = useState(null)
-  const [gastos, setGastos] = useState(null)
   const [filtroRapido, setFiltroRapido] = useState('hoy')
 
   const presets = [
@@ -60,8 +57,8 @@ function VentasTab({ cargando, setCargando, setErrorMsj }) {
 
   const aplicarPreset = (key) => {
     setFiltroRapido(key)
-    const hoy = new Date()
-    const fmt = d => toLocalDate(d)
+    const hoy = new Date(hoyAsuncion() + 'T00:00:00Z')
+    const fmt = fechaCivil
     let desde, hasta
 
     switch (key) {
@@ -69,21 +66,21 @@ function VentasTab({ cargando, setCargando, setErrorMsj }) {
         desde = hasta = fmt(hoy)
         break
       case 'ayer': {
-        const ayer = new Date(hoy); ayer.setDate(ayer.getDate() - 1)
+        const ayer = new Date(hoy); ayer.setUTCDate(ayer.getUTCDate() - 1)
         desde = hasta = fmt(ayer)
         break
       }
       case 'semana': {
         const d = new Date(hoy)
-        const dia = d.getDay()
+        const dia = d.getUTCDay()
         const diffLunes = dia === 0 ? 6 : dia - 1
-        d.setDate(d.getDate() - diffLunes)
+        d.setUTCDate(d.getUTCDate() - diffLunes)
         desde = fmt(d)
         hasta = fmt(hoy)
         break
       }
       case 'mes': {
-        const primero = new Date(hoy.getFullYear(), hoy.getMonth(), 1)
+        const primero = new Date(Date.UTC(hoy.getUTCFullYear(), hoy.getUTCMonth(), 1))
         desde = fmt(primero)
         hasta = fmt(hoy)
         break
@@ -95,45 +92,52 @@ function VentasTab({ cargando, setCargando, setErrorMsj }) {
     setFechaHasta(hasta)
   }
 
-  const cargar = useCallback(async (desde, hasta, tipo) => {
-    setCargando(true)
-    setErrorMsj('')
+  const cargar = useCallback(async (desde, hasta, tipo, signal) => {
     try {
       const p = new URLSearchParams()
       if (desde) p.set('fecha_desde', desde)
       if (hasta) p.set('fecha_hasta', hasta)
       if (tipo) p.set('tipo_pago', tipo)
-      const { data: resp } = await api.get('/reportes/ventas?' + p.toString())
+      const { data: resp } = await api.get('/reportes/ventas', { params: p, signal })
+      if (signal?.aborted) return
       setData(resp)
-      // Los gastos van aparte: la ganancia bruta no se toca
-      api.get('/gastos', { params: { fecha_desde: desde, fecha_hasta: hasta, estado: 'registrado' } })
-        .then(({ data: g }) => setGastos(g))
-        .catch(() => setGastos(null))
     } catch (err) {
-      setErrorMsj(err.response?.data?.error || 'Error al cargar ventas')
+      if (!signal?.aborted) setErrorMsj(err.response?.data?.error || 'Error al cargar ventas')
     }
-    setCargando(false)
+    if (!signal?.aborted) setCargando(false)
   }, [setCargando, setErrorMsj])
 
   useEffect(() => {
-    aplicarPreset('hoy')
-  }, [])
-
-  useEffect(() => {
-    if (filtroRapido !== 'personalizado') {
-      cargar(fechaDesde, fechaHasta, tipoPagoFiltro)
+    if (filtroRapido === 'personalizado') return
+    const controller = new AbortController()
+    const t = setTimeout(() => {
+      setCargando(true)
+      setErrorMsj('')
+      cargar(fechaDesde, fechaHasta, tipoPagoFiltro, controller.signal)
+    }, 100)
+    return () => {
+      clearTimeout(t)
+      controller.abort()
     }
-  }, [fechaDesde, fechaHasta, tipoPagoFiltro])
+  }, [cargar, fechaDesde, fechaHasta, tipoPagoFiltro, filtroRapido, setCargando, setErrorMsj])
 
-  const buscar = () => cargar(fechaDesde, fechaHasta, tipoPagoFiltro)
+  const buscar = () => {
+    setCargando(true)
+    setErrorMsj('')
+    return cargar(fechaDesde, fechaHasta, tipoPagoFiltro)
+  }
 
-  const exportar = () => {
+  const exportar = async () => {
     const p = new URLSearchParams()
     if (fechaDesde) p.set('fecha_desde', fechaDesde)
     if (fechaHasta) p.set('fecha_hasta', fechaHasta)
     if (tipoPagoFiltro) p.set('tipo_pago', tipoPagoFiltro)
-    const token = localStorage.getItem('token')
-    window.open('/api/reportes/ventas/excel?' + p.toString() + '&token=' + token, '_blank')
+    setErrorMsj('')
+    try {
+      await descargarArchivo('/reportes/ventas/excel', 'ventas.xlsx', p)
+    } catch {
+      setErrorMsj('No se pudo descargar el reporte')
+    }
   }
 
   const res = data?.resumen
@@ -199,48 +203,11 @@ function VentasTab({ cargando, setCargando, setErrorMsj }) {
           <CardResumen label="Total ventas" value={res.total_ventas} color="text-blue-600" />
           <CardResumen label="Monto total" value={formatGs(res.monto_total)} color="text-emerald-600" />
           <CardResumen label="Costo total" value={formatGs(res.costo_total)} color="text-orange-600" />
-          <CardResumen label="Ganancia neta" value={formatGs(res.ganancia_neta)} color="text-emerald-700" />
+          <CardResumen label="Ganancia bruta simplificada" value={res.ganancia_bruta_simplificada == null ? "—" : formatGs(res.ganancia_bruta_simplificada)} color="text-emerald-700" />
         </div>
       )}
 
-      {/* Gastos personales: se muestran aparte, no restan de la ganancia bruta */}
-      {gastos && gastos.gastos.length > 0 && (
-        <div className="bg-white rounded-xl shadow-sm p-4">
-          <div className="flex items-center justify-between mb-3">
-            <p className="font-medium text-gray-700 text-sm">
-              Gastos personales del período
-              <span className="ml-2 bg-red-100 text-red-600 text-xs font-semibold px-2 py-0.5 rounded-full">
-                {gastos.gastos.length}
-              </span>
-            </p>
-            <Link to="/gastos" className="text-xs text-emerald-600 hover:text-emerald-800 font-medium">Ver todos →</Link>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            <div className="bg-red-50 border border-red-100 rounded-lg px-3 py-2.5">
-              <p className="text-xs text-red-600">Total gastado</p>
-              <p className="text-lg font-bold text-red-700">{formatGs(gastos.resumen.total_gastos)}</p>
-            </div>
-            <div className="bg-gray-50 border border-gray-200 rounded-lg px-3 py-2.5">
-              <p className="text-xs text-gray-500">Ganancia neta (sin gastos)</p>
-              <p className="text-lg font-bold text-emerald-700">{formatGs(res?.ganancia_neta)}</p>
-            </div>
-            <div className="bg-blue-50 border border-blue-100 rounded-lg px-3 py-2.5">
-              <p className="text-xs text-blue-600">Ganancia tras gastos</p>
-              <p className={`text-lg font-bold ${
-                (res?.ganancia_neta - gastos.resumen.total_gastos) >= 0 ? 'text-blue-700' : 'text-red-700'
-              }`}>
-                {formatGs((res?.ganancia_neta || 0) - gastos.resumen.total_gastos)}
-              </p>
-            </div>
-          </div>
-
-          <p className="text-xs text-gray-400 mt-3">
-            Los gastos personales no forman parte del negocio, así que no se restan de la ganancia neta.
-            Se los muestra aparte para que sepas cuánto te queda.
-          </p>
-        </div>
-      )}
+      {res && <IndicadoresFinancieros datos={res} />}
 
       <div className="bg-white rounded-xl shadow-sm overflow-hidden">
         {cargando ? (
@@ -302,25 +269,32 @@ function InventarioTab({ cargando, setCargando, setErrorMsj }) {
     api.get('/categorias').then(r => setCategorias(r.data)).catch(() => {})
   }, [])
 
-  const cargar = useCallback(async () => {
-    setCargando(true)
-    setErrorMsj('')
+  const cargar = useCallback(async signal => {
     try {
       const p = new URLSearchParams()
       if (categoriaId) p.set('categoria_id', categoriaId)
       if (busquedaProd) p.set('busqueda', busquedaProd)
       if (soloStockBajo) p.set('solo_stock_bajo', '1')
-      const { data: resp } = await api.get('/reportes/inventario?' + p.toString())
+      const { data: resp } = await api.get('/reportes/inventario', { params: p, signal })
       setData(resp)
     } catch (err) {
-      setErrorMsj(err.response?.data?.error || 'Error al cargar inventario')
+      if (!signal?.aborted) setErrorMsj(err.response?.data?.error || 'Error al cargar inventario')
     }
-    setCargando(false)
+    if (!signal?.aborted) setCargando(false)
   }, [categoriaId, busquedaProd, soloStockBajo, setCargando, setErrorMsj])
 
   useEffect(() => {
-    cargar()
-  }, [])
+    const controller = new AbortController()
+    const t = setTimeout(() => {
+      setCargando(true)
+      setErrorMsj('')
+      cargar(controller.signal)
+    }, 250)
+    return () => {
+      clearTimeout(t)
+      controller.abort()
+    }
+  }, [cargar, setCargando, setErrorMsj])
 
   // El servidor ya filtró con LIKE, así que acá solo se reordena con la misma
   // prioridad del buscador de productos. Los que el helper no llega a puntuar
@@ -337,13 +311,17 @@ function InventarioTab({ cargando, setCargando, setErrorMsj }) {
       (puntaje(b) - puntaje(a)) || a.nombre.localeCompare(b.nombre, 'es'))
   }, [data, busquedaProd])
 
-  const exportar = () => {
+  const exportar = async () => {
     const p = new URLSearchParams()
     if (categoriaId) p.set('categoria_id', categoriaId)
     if (busquedaProd) p.set('busqueda', busquedaProd)
     if (soloStockBajo) p.set('solo_stock_bajo', '1')
-    const token = localStorage.getItem('token')
-    window.open('/api/reportes/inventario/excel?' + p.toString() + '&token=' + token, '_blank')
+    setErrorMsj('')
+    try {
+      await descargarArchivo('/reportes/inventario/excel', 'inventario.xlsx', p)
+    } catch {
+      setErrorMsj('No se pudo descargar el reporte')
+    }
   }
 
   const res = data?.resumen
@@ -371,7 +349,7 @@ function InventarioTab({ cargando, setCargando, setErrorMsj }) {
               className="rounded border-gray-300 text-emerald-500 focus:ring-emerald-500" />
             Solo stock bajo
           </label>
-          <button onClick={cargar}
+          <button onClick={() => { setCargando(true); setErrorMsj(''); cargar() }}
             className="bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium px-4 py-2 rounded-lg transition-colors">
             Buscar
           </button>
@@ -410,7 +388,7 @@ function InventarioTab({ cargando, setCargando, setErrorMsj }) {
                   <th className="px-4 py-3 text-right">P. Compra</th>
                   <th className="px-4 py-3 text-right">P. Venta</th>
                   <th className="px-4 py-3 text-right">Margen %</th>
-                  <th className="px-4 py-3 text-right">Stock</th>
+                  <th className="px-4 py-3 text-right">Stock compartido</th>
                   <th className="px-4 py-3 text-right">Minimo</th>
                   <th className="px-4 py-3 text-right">Valor compra</th>
                   <th className="px-4 py-3 text-right">Valor venta</th>
@@ -432,9 +410,14 @@ function InventarioTab({ cargando, setCargando, setErrorMsj }) {
                       </span>
                     </td>
                     <td className={`px-4 py-2.5 text-right font-medium ${p.stock <= p.stock_minimo ? 'text-red-500' : 'text-gray-700'}`}>
-                      {p.stock}
+                      {stockCompartido(p.stock, p)}
+                      {p.presentaciones?.filter(pres => contenido(pres) !== 1).map(pres => (
+                        <span key={pres.id} className="block text-xs font-normal text-gray-600">
+                          Equivale a {completas(p.stock, pres)} × {pres.nombre}
+                        </span>
+                      ))}
                     </td>
-                    <td className="px-4 py-2.5 text-right text-gray-500">{p.stock_minimo}</td>
+                    <td className="px-4 py-2.5 text-right text-gray-500">{stockCompartido(p.stock_minimo, p)}</td>
                     <td className="px-4 py-2.5 text-right text-orange-600">{formatGs(p.valor_compra)}</td>
                     <td className="px-4 py-2.5 text-right text-emerald-600">{formatGs(p.valor_venta)}</td>
                   </tr>

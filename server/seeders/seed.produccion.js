@@ -1,3 +1,5 @@
+require('dotenv').config()
+require('../utils/instancia.unica')()
 const { db, init } = require('../db')
 const bcrypt = require('bcryptjs')
 
@@ -9,17 +11,20 @@ const seedProduccion = () => {
     // ─── USUARIO ADMIN ───────────────────────────────────────────────
     const adminExiste = db.prepare('SELECT id FROM usuarios LIMIT 1').get()
     if (!adminExiste) {
+      const password = process.env.ADAI_ADMIN_PASSWORD
+      if (!password || password.length < 12 || bcrypt.truncates(password)) {
+        throw new Error('Configurá ADAI_ADMIN_PASSWORD con al menos 12 caracteres y como máximo 72 bytes.')
+      }
       db.prepare(`
         INSERT INTO usuarios (nombre, email, password_hash, rol)
         VALUES (?, ?, ?, 'admin')
       `).run(
         'Administrador',
         'admin@adai.com',
-        bcrypt.hashSync('admin123', 10)
+        bcrypt.hashSync(password, 10)
       )
       console.log('✅ Usuario admin creado')
       console.log('   → Email:      admin@adai.com')
-      console.log('   → Contraseña: admin123')
       console.log('   ⚠️  Cambiá la contraseña desde el sistema antes de usar')
     } else {
       console.log('⏭️  Usuario ya existe, omitiendo')
@@ -68,7 +73,7 @@ const seedProduccion = () => {
 
   console.log('')
   console.log('🚀 Sistema listo para producción')
-  console.log('   1. Entrá con admin@adai.com / admin123')
+  console.log('   1. Entrá con admin@adai.com y la contraseña que configuraste')
   console.log('   2. Ir a Configuración y cargar RUC, timbrado y datos del negocio')
   console.log('   3. Crear los productos desde el menú Productos')
   console.log('   4. Cambiar la contraseña del admin')

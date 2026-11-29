@@ -138,22 +138,20 @@ powershell -NoProfile -ExecutionPolicy Bypass -File instalar-tarea.ps1 -Desinsta
 
 ---
 
-## Si se rompe la base, cómo recuperar de Drive
+## Validación de un respaldo de Drive
 
-1. Entrá a <https://drive.google.com>, carpeta `adai-pos/respaldos`.
-2. Bajá el `.db` más reciente.
-3. En la máquina del local: cerrá ADAI POS, poné el archivo como `server\adai.db`,
-   **borrá** `adai.db-wal` y `adai.db-shm` si quedaron.
-4. Abrí el programa.
-
-Verificá antes de arrancar, en PowerShell:
+Descargá el archivo a una carpeta aislada y verificá su integridad y que
+los movimientos correspondan al punto de recuperación esperado. Desde
+`server/`, usá una ruta explícita a la copia descargada:
 
 ```powershell
-cd server
-node -e "const D=require('better-sqlite3');const d=new D('adai.db',{readonly:true});console.log(d.pragma('integrity_check',{simple:true}));console.log('ventas:',d.prepare('SELECT COUNT(*) c FROM ventas').get().c);d.close()"
+node -e "const D=require('better-sqlite3');const d=new D(process.argv[1],{readonly:true,fileMustExist:true});try{console.log(d.pragma('integrity_check',{simple:true}));console.log(d.pragma('foreign_key_check'));console.log(d.prepare('SELECT COUNT(*) AS ventas,MAX(creado_en) AS ultima_venta FROM ventas').get())}finally{d.close()}" "C:/ruta-aislada/descarga.db"
 ```
 
-Tiene que decir `ok` y un número de ventas mayor a cero.
+Una recuperación sobre el equipo operativo requiere autorización y
+coordinación con la instancia del POS y las tareas de respaldo. Preservá
+el conjunto original de la base y los archivos laterales WAL y SHM que
+existan. Consultá [AGENTS](../../AGENTS.md) para las reglas de recuperación.
 
 ---
 

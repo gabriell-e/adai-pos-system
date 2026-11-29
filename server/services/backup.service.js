@@ -2,8 +2,11 @@ const fs    = require('fs')
 const path  = require('path')
 const nodemailer = require('nodemailer')
 const Database = require('better-sqlite3')
+const { randomUUID } = require('node:crypto')
 
-const { db } = require('../db')
+const { db, init } = require('../db')
+const recuperacion = require('../utils/recuperacion')
+const reservarMantenimiento = require('../utils/exclusion-mantenimiento')
 
 // Los respaldos viven junto a la base, en server/backups/
 const BACKUP_DIR   = path.join(__dirname, '..', 'backups')
@@ -14,6 +17,9 @@ const MANTENER_ULTIMOS   = 15
 const MANTENER_DIAS      = 30
 
 let intervalId = null
+let restaurando = false
+let creando = 0
+let enviando = 0
 
 const asegurarDirectorio = () => {
   if (!fs.existsSync(BACKUP_DIR)) fs.mkdirSync(BACKUP_DIR, { recursive: true })
@@ -23,7 +29,7 @@ const asegurarDirectorio = () => {
 const nombreArchivo = (prefijo = 'auto') => {
   const d = new Date()
   const p = n => String(n).padStart(2, '0')
-  return `adai-${prefijo}-${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.db`
+  return `adai-${prefijo}-${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}-${randomUUID()}.db`
 }
 
 const registrar = ({ archivo, tamano, automatico }) => {
@@ -43,14 +49,22 @@ const crear = async ({ prefijo = 'auto', automatico = true } = {}) => {
   const archivo = nombreArchivo(prefijo)
   const destino  = path.join(BACKUP_DIR, archivo)
 
-  await db.backup(destino)
-
-  const { size } = fs.statSync(destino)
-  registrar({ archivo, tamano: size, automatico })
-  db.prepare('UPDATE configuracion_backup SET ultimo_respaldo_en = ? WHERE id = 1')
-    .run(new Date().toLocaleString('sv-SE').replace('T', ' '))
-
-  return { archivo, tamano: size, ruta: destino }
+  const temporal = destino + '.incompleto'
+  creando++
+  try {
+    await db.backup(temporal)
+    const { size } = fs.statSync(temporal)
+    fs.renameSync(temporal, destino)
+    db.transaction(() => {
+      registrar({ archivo, tamano: size, automatico })
+      db.prepare('UPDATE configuracion_backup SET ultimo_respaldo_en = ? WHERE id = 1')
+        .run(new Date().toLocaleString('sv-SE').replace('T', ' '))
+    })()
+    return { archivo, tamano: size, ruta: destino }
+  } finally {
+    creando--
+    if (fs.existsSync(temporal)) fs.unlinkSync(temporal)
+  }
 }
 
 // ─── LISTAR ────────────────────────────────────────────────────────────────
@@ -83,8 +97,9 @@ const listar = () => {
 
 const rutaDe = archivo => {
   const seguro = path.basename(archivo)
+  if (seguro !== archivo || !seguro.endsWith('.db')) return null
   const completa = path.join(BACKUP_DIR, seguro)
-  if (!fs.existsSync(completa)) return null
+  if (!fs.existsSync(completa) || !fs.lstatSync(completa).isFile()) return null
   return completa
 }
 
@@ -94,7 +109,7 @@ const rutaDe = archivo => {
 // así que comparar los dos relojes da valores negativos.
 const diasDesdeUltimo = () => {
   const r = db.prepare(`
-    SELECT MAX(CAST(julianday('now', 'localtime') - julianday(creado_en) AS INTEGER)) AS dias
+    SELECT CAST(julianday('now', 'localtime') - julianday(MAX(creado_en)) AS INTEGER) AS dias
     FROM respaldos
   `).get()
   if (r?.dias === null || r?.dias === undefined) return null
@@ -109,10 +124,10 @@ const obtener = archivo => {
 
 // ─── ELIMINAR ──────────────────────────────────────────────────────────────
 const eliminar = archivo => {
-  const nombre = path.basename(archivo)
-  const completa = path.join(BACKUP_DIR, nombre)
-  if (fs.existsSync(completa)) fs.unlinkSync(completa)
-  db.prepare('DELETE FROM respaldos WHERE archivo = ?').run(nombre)
+  const completa = rutaDe(archivo)
+  if (!completa) return null
+  fs.unlinkSync(completa)
+  db.prepare('DELETE FROM respaldos WHERE archivo = ?').run(archivo)
   return { mensaje: 'Respaldo eliminado' }
 }
 
@@ -128,29 +143,24 @@ const aplicarRetencion = () => {
   `).all()
 
   const aBorrar = new Set()
-  const porDia  = new Map()
+  const porDia = new Set()
 
   todos.forEach((r, i) => {
+    const fecha = r.archivo.match(/\d{4}-\d{2}-\d{2}/)?.[0]
     if (i < MANTENER_ULTIMOS) {
-      const dia = r.archivo.match(/\d{4}-\d{2}-\d{2}/)?.[0]
-      if (dia) {
-        if (porDia.has(dia)) aBorrar.add(r.archivo)
-        else porDia.set(dia, r.archivo)
-      }
+      if (fecha) porDia.add(fecha)
       return
     }
 
-    const fecha = r.archivo.match(/\d{4}-\d{2}-\d{2}/)?.[0]
-    if (!fecha) { aBorrar.add(r.archivo); return }
-
-    const dias = (Date.now() - new Date(`${fecha}T00:00:00`).getTime()) / 86400000
+    const dias = fecha ? (Date.now() - new Date(`${fecha}T00:00:00`).getTime()) / 86400000 : Infinity
     if (dias > MANTENER_DIAS || porDia.has(fecha)) aBorrar.add(r.archivo)
+    else porDia.add(fecha)
   })
 
   let borrados = 0
   for (const archivo of aBorrar) {
-    const f = path.join(BACKUP_DIR, archivo)
-    if (fs.existsSync(f)) { fs.unlinkSync(f); borrados++ }
+    const f = rutaDe(archivo)
+    if (f) { fs.unlinkSync(f); borrados++ }
     db.prepare('DELETE FROM respaldos WHERE archivo = ?').run(archivo)
   }
 
@@ -206,23 +216,47 @@ const resumen = archivo => {
 // ─── RESTAURAR ─────────────────────────────────────────────────────────────
 // Antes de pisar, se guarda el estado actual. Si algo sale mal, se vuelve.
 const restaurar = async archivo => {
+  if (restaurando || creando || enviando) throw new Error('Esperá a que termine la operación de respaldo en curso')
   const origen = rutaDe(archivo)
   if (!origen) throw new Error('El archivo de respaldo no existe')
-
-  const previo = await crear({ prefijo: 'antes-restaurar', automatico: false })
-
-  // Cerrar conexiones y reemplazar la base
-  db.close()
-  fs.copyFileSync(origen, DB_PATH)
-  for (const sufijo of ['-wal', '-shm']) {
-    const f = DB_PATH + sufijo
-    if (fs.existsSync(f)) fs.unlinkSync(f)
-  }
-
-  return {
-    mensaje: 'Respaldo restaurado. Reiniciá el servidor para que los cambios surjan efecto.',
-    respaldo_previo: previo.archivo
-  }
+  const mantenimiento = reservarMantenimiento(path.dirname(DB_PATH), true)
+  restaurando = true
+  try {
+    recuperacion.verificar(origen)
+    const carpeta = recuperacion.carpetaActiva(DB_PATH)
+    fs.mkdirSync(carpeta)
+    const candidata = recuperacion.archivoCandidato(DB_PATH)
+    const lectura = new Database(origen, { readonly: true, fileMustExist: true })
+    try { await lectura.backup(candidata) } finally { lectura.close() }
+    const preparada = new Database(candidata, { fileMustExist: true })
+    try {
+      preparada.pragma('journal_mode = DELETE')
+      preparada.pragma('foreign_keys = ON')
+      init(preparada)
+      preparada.exec('UPDATE identidad_sesion SET epoca = lower(hex(randomblob(32))) WHERE id = 1')
+    } finally { preparada.close() }
+    recuperacion.verificar(candidata, { actual: true })
+    recuperacion.sincronizar(candidata)
+    const previo = await crear({ prefijo: 'antes-restaurar', automatico: false })
+    recuperacion.verificar(previo.ruta, { actual: true })
+    recuperacion.sincronizar(previo.ruta)
+    detenerProgramacion()
+    db.close()
+    recuperacion.instalar(DB_PATH)
+    return {
+      mensaje: 'Respaldo restaurado y verificado. Reiniciá ADAI para volver a operar.',
+      respaldo_previo: previo.archivo
+    }
+  } catch (err) {
+    if (db.open) {
+      try { recuperacion.recuperarPendiente(DB_PATH) } finally { restaurando = false }
+    } else {
+      try { recuperacion.recuperarPendiente(DB_PATH) } finally {
+        setTimeout(() => process.exit(1), 300)
+      }
+    }
+    throw err
+  } finally { mantenimiento.close() }
 }
 
 // ─── EMAIL (solo aviso, nunca se manda la base) ────────────────────────────
@@ -281,6 +315,14 @@ const transporter = () => {
 }
 
 const enviarAviso = async ({ prueba = false } = {}) => {
+  if (restaurando) throw new Error('Restauración en curso')
+  enviando++
+  try {
+    return await enviarAvisoActivo({ prueba })
+  } finally { enviando-- }
+}
+
+const enviarAvisoActivo = async ({ prueba }) => {
   const c = db.prepare('SELECT * FROM configuracion_backup WHERE id = 1').get()
   const cfg = db.prepare('SELECT razon_social FROM configuracion LIMIT 1').get()
   const destinatarios = String(c.email_destinatarios || '').split(',').map(s => s.trim()).filter(Boolean)
@@ -310,6 +352,7 @@ const iniciarProgramacion = () => {
   if (intervalId) return
 
   const correr = async () => {
+    if (restaurando) return
     try {
       const c = db.prepare('SELECT * FROM configuracion_backup WHERE id = 1').get()
       if (!c?.aviso_email_activo) return
@@ -339,7 +382,7 @@ const detenerProgramacion = () => {
 }
 
 module.exports = {
-  BACKUP_DIR, DB_PATH,
+  BACKUP_DIR, DB_PATH, enRestauracion: () => restaurando,
   crear, listar, obtener, eliminar, restaurar, resumen,
   aplicarRetencion, diasDesdeUltimo,
   obtenerConfig, guardarConfig, enviarAviso,

@@ -1,3 +1,5 @@
+import IndicadoresFinancieros from '../../components/IndicadoresFinancieros'
+import { useAuth } from '../../context/AuthContext'
 import { useState, useEffect, lazy, Suspense } from 'react'
 import { Link } from 'react-router-dom'
 import api from '../../api/axios'
@@ -62,10 +64,14 @@ const StatPagos = ({ lineas, total }) => (
 )
 
 const Dashboard = () => {
+  const { usuario } = useAuth()
+  const esAdmin = usuario?.permisos?.includes('*') ?? usuario?.rol === 'admin'
+  const [resumen, setResumen] = useState(null)
   const [ventas, setVentas]           = useState([])
   const [lowStock, setLowStock]       = useState([])
   const [cajaActiva, setCajaActiva]   = useState(null)
   const [cargando, setCargando]       = useState(true)
+  const [errorCarga, setErrorCarga]   = useState('')
 
   // El local pidió ver el mes en curso, no una ventana de días.
   const [periodo, setPeriodo]         = useState('mes')
@@ -77,115 +83,48 @@ const Dashboard = () => {
   // abajo, con el ticket promedio al lado.
   const [ordenVentas, setOrdenVentas] = useState('monto')
 
-  const [consumosHoy, setConsumosHoy] = useState([])
-  const [gastosHoy, setGastosHoy]     = useState(0)
 
   useEffect(() => {
     const cargar = async () => {
-      const [ventasHoyRes, stockRes, cajaRes, consumoRes, gastosRes] = await Promise.all([
+      const [ventasHoyRes, stockRes, cajaRes, resumenRes] = await Promise.all([
         api.get('/ventas/hoy'),
         api.get('/productos/low-stock'),
         api.get('/caja/activa').catch(() => ({ data: null })),
-        api.get('/consumo').catch(() => ({ data: [] })),
-        api.get('/gastos/resumen').catch(() => ({ data: null }))
+        api.get('/dashboard')
       ])
       setVentas(ventasHoyRes.data)
       setLowStock(stockRes.data)
       setCajaActiva(cajaRes.data)
-      setConsumosHoy(consumoRes.data)
-      setGastosHoy(gastosRes.data?.hoy?.total || 0)
-      setCargando(false)
+      setResumen(resumenRes.data.resumen)
     }
     cargar()
+      .catch(() => setErrorCarga('No se pudieron cargar los datos del día'))
+      .finally(() => setCargando(false))
   }, [])
 
   useEffect(() => {
-    setCargandoGraf(true)
-    api.get('/reportes/graficas', { params: { periodo } })
+    if (!esAdmin) return
+    const controller = new AbortController()
+    api.get('/reportes/graficas', { params: { periodo }, signal: controller.signal })
       .then(({ data }) => setGraf(data))
-      .catch(() => setGraf(null))
-      .finally(() => setCargandoGraf(false))
-  }, [periodo])
+      .catch(() => { if (!controller.signal.aborted) setGraf(null) })
+      .finally(() => { if (!controller.signal.aborted) setCargandoGraf(false) })
+    return () => controller.abort()
+  }, [periodo, esAdmin])
 
-  const hoy       = new Date().toLocaleDateString('es-PY')
-  const ventasHoy = ventas.filter(v => {
-    const f = new Date(v.creado_en).toLocaleDateString('es-PY')
-    return f === hoy && v.estado === 'completada'
-  })
-  const totalHoy    = ventasHoy.reduce((acc, v) => acc + v.total, 0)
-  const ventasFiado = ventasHoy.filter(v => v.tipo_pago === 'fiado' && !v.fiado_pagada)
-  const fiadoPendiente = ventasFiado.reduce((acc, v) => acc + v.total, 0)
-  const costoTotalHoy  = ventasHoy.reduce((acc, v) => acc + (v.costo_total || 0), 0)
-  const gananciaNetaHoy = totalHoy - costoTotalHoy
-
-  // Consumo propio de hoy, a precio de compra (que es lo que sale de la caja).
-  // El endpoint devuelve producto_precio_compra junto con la cantidad.
-  const consumoHoy = consumosHoy
-    .filter(c => new Date(c.creado_en).toLocaleDateString('es-PY') === hoy)
-    .reduce((acc, c) => acc + (c.cantidad * (c.producto_precio_compra || 0)), 0)
-
-  // Lo que realmente queda del día. La ganancia sola (ventas - costo de los
-  // productos) miente: el consumo propio y los gastos salen de la caja igual que
-  // una venta, así que se restan acá, igual que hace el resumen del período.
-  const resultadoHoy = gananciaNetaHoy - gastosHoy - consumoHoy
-
-  // Desglose visual de la ganancia neta, con la misma cuenta del cuadro
-  // "Cobrado hoy por medio" pero al revés: lo que entra arriba, lo que sale
-  // abajo en negativo, y el resultado al pie.
-  //
-  //   Ventas           1.000.000
-  //   (-) Costos        400.000
-  //   (-) Gastos         50.000
-  //   (-) Consumo        20.000
-  //   Total             530.000
-  const gananciaLineas = [
-    { clave: 'ventas',  etiqueta: 'Ventas',          monto: totalHoy,       clase: 'text-emerald-600' },
-    { clave: 'costos',  etiqueta: '(-) Costos',       monto: -costoTotalHoy, clase: 'text-red-600' },
-    { clave: 'gastos',  etiqueta: '(-) Gastos',       monto: -gastosHoy,    clase: 'text-red-600' },
-    { clave: 'consumo', etiqueta: '(-) Consumo propio', monto: -consumoHoy, clase: 'text-red-600' }
-  ]
-
-  // Desglose del día por medio de pago.
-  //
-  // Las ventas mixtas guardan el reparto en pago_detalle, que viene como texto
-  // JSON. Sin abrirlo, una venta de 5.000 en efectivo y 2.500 por transferencia
-  // caería entera en "otros" y ni el efectivo ni la transferencia la sumarían.
-  const pagoDetalleDe = (venta) => {
-    if (!venta.pago_detalle) return null
-    if (typeof venta.pago_detalle === 'object') return venta.pago_detalle
-    try {
-      const d = JSON.parse(venta.pago_detalle)
-      return Array.isArray(d) && d.length ? d : null
-    } catch (_) {
-      return null
-    }
+  const seleccionarPeriodo = valor => {
+    if (valor === periodo) return
+    setCargandoGraf(true)
+    setPeriodo(valor)
   }
 
-  const pagos = (() => {
-    const t = { efectivo: 0, transferencia: 0, deuda: 0, otros: 0 }
-    for (const v of ventasHoy) {
-      if (v.tipo_pago === 'fiado') { t.deuda += v.total; continue }
-
-      const detalle = pagoDetalleDe(v)
-      if (detalle) {
-        for (const p of detalle) {
-          if (p.tipo === 'efectivo')         t.efectivo     += p.monto || 0
-          else if (p.tipo === 'transferencia') t.transferencia += p.monto || 0
-          else if (p.tipo === 'fiado')        t.deuda        += p.monto || 0
-          else                                t.otros        += p.monto || 0
-        }
-        continue
-      }
-
-      if (v.tipo_pago === 'efectivo')          t.efectivo     += v.total
-      else if (v.tipo_pago === 'transferencia') t.transferencia += v.total
-      else if (v.tipo_pago === 'fiado')         t.deuda        += v.total
-      else                                     t.otros        += v.total
-    }
-    return t
-  })()
-
-  const pagosTotal = pagos.efectivo + pagos.transferencia + pagos.deuda + pagos.otros
+  const hoy = new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Asuncion' })
+  const ventasHoy = ventas.filter(v => v.creado_en?.slice(0, 10) === hoy && v.estado === 'completada')
+  const totalHoy = resumen?.ventas_netas ?? 0
+  const fiadoPendiente = resumen?.deuda_pendiente ?? 0
+  const pagos = Object.entries(resumen?.cobros_por_medio ?? {}).map(([medio, monto]) => ({
+    clave: medio, etiqueta: medio, monto, clase: 'text-emerald-600 capitalize'
+  }))
 
   // Ventas y gastos por día, juntos para poder comparar
   //
@@ -204,7 +143,7 @@ const Dashboard = () => {
     // quedaban mezclados.
     const etiqueta = d => `${d.slice(8, 10)}/${d.slice(5, 7)}`
 
-    const hoy = new Date().toLocaleDateString('sv-SE')
+    const hoy = new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Asuncion' })
     const serie = []
     let dia = graf.desde
     // Tope de seguridad por si 'desde' viniera mal y el bucle no termine
@@ -214,7 +153,7 @@ const Dashboard = () => {
         fecha: dia,
         ventas: ventas.get(dia) || 0,
         gastos: gastos.get(dia) || 0,
-        consumo: consumo.get(dia) || 0
+        consumo: consumo.has(dia) ? consumo.get(dia) : 0
       })
       // Mediodía en UTC para que el cambio de día no se corra por la zona
       const f = new Date(`${dia}T12:00:00Z`)
@@ -227,13 +166,15 @@ const Dashboard = () => {
   const datosGraficas = graf && {
     serieDiaria,
     periodo: graf.periodo,
-    datosPago:   graf.por_pago.map(p => ({ name: p.tipo.charAt(0).toUpperCase() + p.tipo.slice(1), value: p.monto })),
+    datosPago:   Object.entries(graf.resumen.cobros_por_medio).map(([medio, monto]) => ({ name: medio, value: monto })),
     datosHora:   graf.por_hora.map(h => ({ hora: `${h.hora}h`, monto: h.monto })),
     datosProductos: graf.top_productos.map(p => ({
       nombre: p.nombre.length > 18 ? `${p.nombre.slice(0, 18)}…` : p.nombre,
       monto: p.monto
     }))
   }
+
+  if (errorCarga) return <p role="alert" className="text-red-600">{errorCarga}</p>
 
   if (cargando) return (
     <div className="flex justify-center items-center h-64">
@@ -280,32 +221,19 @@ const Dashboard = () => {
             anterior sin tocar el código. */}
         <Stat
           label="Ventas hoy"
-          valor={ordenVentas === 'monto' ? formatGs(totalHoy) : ventasHoy.length}
+          valor={ordenVentas === 'monto' ? formatGs(totalHoy) : (resumen?.cantidad_ventas ?? 0)}
           sub={ordenVentas === 'monto'
-            ? `${ventasHoy.length} ventas`
+            ? `${(resumen?.cantidad_ventas ?? 0)} ventas`
             : `Total: ${formatGs(totalHoy)}`}
           color="text-emerald-600"
           grande={ordenVentas === 'monto'}
         />
-        <StatPagos
-          lineas={[
-            { clave: 'efectivo',     etiqueta: 'Efectivo',      monto: pagos.efectivo,     clase: 'text-emerald-600' },
-            { clave: 'transferencia', etiqueta: 'Transferencia', monto: pagos.transferencia, clase: 'text-blue-600' },
-            { clave: 'deuda',        etiqueta: 'Deuda',         monto: pagos.deuda,        clase: 'text-amber-600' },
-            { clave: 'otros',        etiqueta: 'Otros',         monto: pagos.otros,        clase: 'text-purple-600' }
-          ]}
-          total={pagosTotal}
-        />
-        <Stat label="Fiado pendiente" valor={formatGs(fiadoPendiente)} sub={`${ventasFiado.length} ventas sin cobrar`} color={fiadoPendiente > 0 ? 'text-amber-600' : 'text-gray-800'} />
-        <StatDesglose
-          titulo="Ganancia neta hoy"
-          lineas={gananciaLineas}
-          total={resultadoHoy}
-          vacio="Sin ventas hoy"
-          totalClase={resultadoHoy >= 0 ? 'text-emerald-600' : 'text-red-600'}
-        />
+        <StatPagos lineas={pagos} total={resumen?.total_cobrado ?? 0} />
+        <Stat label="Deuda de ventas de hoy" valor={formatGs(fiadoPendiente)}
+          color={fiadoPendiente > 0 ? 'text-amber-600' : 'text-gray-800'} />
       </div>
-
+      {esAdmin && resumen && <IndicadoresFinancieros datos={resumen} />}
+      {esAdmin && <>
       {/* Gráficas */}
       <div className="flex items-center justify-between flex-wrap gap-3">
         <h2 className="text-base font-semibold text-gray-800">Gráficas</h2>
@@ -320,7 +248,7 @@ const Dashboard = () => {
           </button>
           <select
             value={periodo}
-            onChange={e => setPeriodo(e.target.value)}
+            onChange={e => seleccionarPeriodo(e.target.value)}
             className="border border-gray-300 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
           >
             <option value="hoy">Hoy</option>
@@ -341,32 +269,7 @@ const Dashboard = () => {
         </div>
       ) : (
         <>
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <Stat
-              label="Ventas del período"
-              valor={formatGs(graf.resumen.monto_ventas)}
-              sub={`${graf.resumen.cantidad_ventas} ventas`}
-              color="text-emerald-600"
-            />
-            {/* Antes iba el ticket promedio acá, pero no se usa para decidir
-                nada. El consumo propio sí: son productos que salen del local
-                sin generar venta, y eso se ve en el resultado final. */}
-            <Stat
-              label="Consumo propio"
-              valor={formatGs(graf.resumen.total_consumo)}
-              sub={graf.resumen.unidades_consumo > 0
-                ? `${graf.resumen.unidades_consumo} unidades a precio de compra`
-                : 'Sin consumo en el período'}
-              color={graf.resumen.total_consumo > 0 ? 'text-purple-600' : 'text-gray-800'}
-            />
-            <Stat label="Gastos personales" valor={formatGs(graf.resumen.total_gastos)} sub="Del período" color="text-red-500" />
-            <Stat
-              label="Tras gastos y consumo"
-              valor={formatGs(graf.resumen.resultado_tras_gastos)}
-              sub="Ventas - gastos - consumo"
-              color={graf.resumen.resultado_tras_gastos >= 0 ? 'text-emerald-600' : 'text-red-600'}
-            />
-          </div>
+          <IndicadoresFinancieros datos={graf.resumen} />
 
           <Suspense fallback={
             <div className="bg-white rounded-xl shadow-sm h-80 flex items-center justify-center">
@@ -378,6 +281,8 @@ const Dashboard = () => {
         </>
       )}
 
+      </>}
+
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
 
         {/* Últimas ventas */}
@@ -386,7 +291,7 @@ const Dashboard = () => {
             <p className="font-medium text-gray-700 text-sm">Últimas ventas</p>
             <Link to="/ventas" className="text-xs text-emerald-600 hover:text-emerald-800 font-medium">Ver todas →</Link>
           </div>
-          {ventasHoy.length === 0 ? (
+          {(resumen?.cantidad_ventas ?? 0) === 0 ? (
             <div className="px-4 py-8 text-center text-gray-400 text-sm">Sin ventas registradas</div>
           ) : (
             <div className="divide-y">

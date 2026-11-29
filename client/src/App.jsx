@@ -1,5 +1,5 @@
 import { BrowserRouter, Routes, Route } from 'react-router-dom'
-import { AuthProvider } from './context/AuthContext'
+import { AuthProvider } from './context/AuthProvider'
 import PrivateRoute from './components/PrivateRoute'
 import Layout from './components/Layout'
 import Login from './pages/Login'
@@ -35,17 +35,17 @@ const App = () => (
                 <Route path="/ventas"       element={<Ventas />} />
                 <Route path="/ventas/nueva"  element={<NuevaVenta />} />
                 <Route path="/ventas/:id"    element={<DetalleVenta />} />
-                <Route path="/compras"      element={<Compras />} />
+                <Route path="/compras"      element={<PrivateRoute soloAdmin><Compras /></PrivateRoute>} />
                 <Route path="/productos" element={<Productos />} />
                 <Route path="/clientes" element={<Clientes />} />
-                <Route path="/categorias" element={<Categorias />} />
-                <Route path="/proveedores" element={<Proveedores />} />
-                <Route path="/consumo"     element={<Consumo />} />
-                <Route path="/usuarios"    element={<Usuarios />} />
+                <Route path="/categorias" element={<PrivateRoute soloAdmin><Categorias /></PrivateRoute>} />
+                <Route path="/proveedores" element={<PrivateRoute soloAdmin><Proveedores /></PrivateRoute>} />
+                <Route path="/consumo"     element={<PrivateRoute soloAdmin><Consumo /></PrivateRoute>} />
+                <Route path="/usuarios"    element={<PrivateRoute soloAdmin><Usuarios /></PrivateRoute>} />
                 <Route path="/caja"         element={<Caja />} />
-                <Route path="/reportes"    element={<Reportes />} />
-                <Route path="/configuracion" element={<Configuracion />} />
-                <Route path="/respaldos"    element={<Respaldos />} />
+                <Route path="/reportes"    element={<PrivateRoute soloAdmin><Reportes /></PrivateRoute>} />
+                <Route path="/configuracion" element={<PrivateRoute soloAdmin><Configuracion /></PrivateRoute>} />
+                <Route path="/respaldos"    element={<PrivateRoute soloAdmin><Respaldos /></PrivateRoute>} />
                 <Route path="/gastos"       element={<Gastos />} />
               </Routes>
             </Layout>

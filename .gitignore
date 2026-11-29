@@ -194,6 +194,7 @@ adai.lock
 
 # Respaldo en la nube: scripts sí van al repo, resultados no
 respaldos/nube/respaldos.log
+respaldos/nube/respaldos.log.antiguo
 respaldos/nube/nube.lock
 respaldos/nube/ada-*.db
 
@@ -221,3 +222,7 @@ Thumbs.db
 .eslintcache
 .stylelintcache
 *.tsbuildinfo
+# Exclusión de procesos y recuperación de SQLite
+server/adai-instancia.sqlite*
+server/recuperacion-*/
+server/adai-mantenimiento.sqlite*

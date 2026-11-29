@@ -40,22 +40,22 @@ const fallo = (error, codigo = 1) => {
 const main = async () => {
   if (!fs.existsSync(DB_PATH)) fallo(`No se encontró la base en ${DB_PATH}`)
 
-  // Si ya existe un destino viejo, se borra antes: db.backup() no lo pisa.
-  if (fs.existsSync(destino)) fs.unlinkSync(destino)
+  if (fs.existsSync(destino)) fallo('El destino ya existe. Elegí un nombre de respaldo nuevo.')
 
   let db
+  const reserva = require(path.join(SERVER, 'utils', 'exclusion-mantenimiento'))(SERVER)
   try {
-    // Abrir en lectura y escritura es necesario para la API de backup.
-    // Es seguro aunque ADAI POS esté abierto: SQLite admite varios lectores
-    // en modo WAL, y acá no se escribe nada en la base.
-    db = new Database(DB_PATH)
+    if (fs.existsSync(path.join(SERVER, 'recuperacion-activa'))) throw new Error('Restauración pendiente')
+    db = new Database(DB_PATH, { readonly: true, fileMustExist: true })
     await db.backup(destino)
   } catch (e) {
-    if (db) { try { db.close() } catch (_) {} }
+    if (db) db.close()
+    reserva.close()
     fallo(`No se pudo crear el respaldo: ${e.message}`)
   }
 
-  try { db.close() } catch (_) {}
+  db.close()
+  reserva.close()
 
   if (!fs.existsSync(destino)) fallo('El archivo de respaldo no se generó')
 

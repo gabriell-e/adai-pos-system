@@ -1,5 +1,5 @@
 const service = require('../services/backup.service')
-const fs      = require('fs')
+
 
 // ─── ESTADO ────────────────────────────────────────────────────────────────
 const estado = async (req, res) => {
@@ -62,9 +62,11 @@ const descargar = (req, res) => {
     const r = service.obtener(req.params.archivo)
     if (!r || !r.ruta) return res.status(404).json({ error: 'Respaldo no encontrado' })
 
-    res.setHeader('Content-Type', 'application/octet-stream')
-    res.setHeader('Content-Disposition', `attachment; filename="${r.archivo}"`)
-    fs.createReadStream(r.ruta).pipe(res)
+    res.download(r.ruta, r.archivo, err => {
+      if (!err) return
+      if (res.headersSent) return res.destroy(err)
+      res.status(err.code === 'ENOENT' ? 404 : 500).json({ error: 'No se pudo descargar el respaldo' })
+    })
   } catch (err) {
     res.status(500).json({ error: err.message })
   }
@@ -73,7 +75,9 @@ const descargar = (req, res) => {
 // ─── ELIMINAR ──────────────────────────────────────────────────────────────
 const eliminar = (req, res) => {
   try {
-    res.json(service.eliminar(req.params.archivo))
+    const resultado = service.eliminar(req.params.archivo)
+    if (!resultado) return res.status(404).json({ error: 'Respaldo no encontrado' })
+    res.json(resultado)
   } catch (err) {
     res.status(500).json({ error: err.message })
   }

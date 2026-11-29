@@ -33,10 +33,11 @@ export const limpiar = valor =>
 // Acepta "1,5", "1.5" y "1,50", y descarta letras y separadores de más.
 export const numeroDecimal = valor => {
   let s = String(valor ?? '').replace(/,/g, '.')
+  const signo = /^\s*[-−]/u.test(s) ? '-' : ''
   s = s.replace(/[^\d.]/g, '')
 
   const partes = s.split('.')
   if (partes.length > 2) s = partes[0] + '.' + partes.slice(1).join('')
 
-  return s
+  return signo + s
 }

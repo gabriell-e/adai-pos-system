@@ -1,6 +1,5 @@
 import { useState, useEffect } from 'react'
-import api from '../api/axios'
-import { useAuth } from '../context/AuthContext'
+import api, { descargarArchivo } from '../api/axios'
 import ConfigEmail from './RespaldosConfig'
 
 const formatFecha = f => new Date(f).toLocaleString('es-PY', { dateStyle: 'medium', timeStyle: 'short' })
@@ -13,8 +12,6 @@ const formatTamano = bytes => {
 }
 
 const Respaldos = () => {
-  const { usuario } = useAuth()
-  const token = usuario?.token || localStorage.getItem('token')
 
   const [estado, setEstado]     = useState(null)
   const [lista, setLista]       = useState([])
@@ -24,17 +21,12 @@ const Respaldos = () => {
   const [error, setError]       = useState('')
   const [tab, setTab]           = useState('lista')
 
-  const cargar = async () => {
-    try {
-      const [e, l] = await Promise.all([api.get('/respaldos'), api.get('/respaldos/lista')])
-      setEstado(e.data)
-      setLista(l.data)
-    } catch (err) {
-      setError(err.response?.data?.error || 'Error al cargar los respaldos')
-    } finally {
-      setCargando(false)
-    }
-  }
+  const cargar = () => Promise.all([api.get('/respaldos'), api.get('/respaldos/lista')]).then(([e, l]) => {
+    setEstado(e.data)
+    setLista(l.data)
+  }).catch((err) => {
+    setError(err.response?.data?.error || 'Error al cargar los respaldos')
+  }).finally(() => setCargando(false))
 
   useEffect(() => { cargar() }, [])
 
@@ -51,8 +43,13 @@ const Respaldos = () => {
     }
   }
 
-  const descargar = archivo => {
-    window.open(`/api/respaldos/descargar/${encodeURIComponent(archivo)}?token=${token}`, '_blank')
+  const descargar = async archivo => {
+    setError('')
+    try {
+      await descargarArchivo(`/respaldos/descargar/${encodeURIComponent(archivo)}`, archivo)
+    } catch {
+      setError('No se pudo descargar el respaldo')
+    }
   }
 
   const eliminar = async archivo => {

@@ -1,11 +1,12 @@
-const express = require('express')
-const router  = express.Router()
-const ctrl    = require('../controllers/gastos.controller')
-const { verificarToken } = require('../middlewares/auth.middleware')
+const router = require('express').Router()
+const ctrl = require('../controllers/gastos.controller')
+const { verificarToken, permitir, soloAdmin } = require('../middlewares/auth.middleware')
 
-router.get('/',             verificarToken, ctrl.getAll)
-router.get('/resumen',      verificarToken, ctrl.getResumen)
-router.post('/',            verificarToken, ctrl.crear)
-router.patch('/:id/anular', verificarToken, ctrl.anular)
+router.use(verificarToken)
+router.get('/', permitir('gastos.registrar'), ctrl.getAll)
+router.get('/resumen', soloAdmin, ctrl.getResumen)
+router.post('/', permitir('gastos.registrar'), ctrl.crear)
+router.patch('/:id/anular', soloAdmin, ctrl.anular)
+router.post('/:id/reintegrar', soloAdmin, ctrl.devolver)
 
 module.exports = router

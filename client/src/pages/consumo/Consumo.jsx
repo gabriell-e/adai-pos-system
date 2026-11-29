@@ -22,8 +22,6 @@ const Consumo = () => {
   const [error, setError]               = useState('')
 
   const [busqueda, setBusqueda]         = useState('')
-  const [resultados, setResultados]     = useState([])
-  const [totalResultados, setTotalResultados] = useState(0)
   const [productoSeleccionado, setProductoSeleccionado] = useState(null)
   const busquedaRef                     = useRef()
 
@@ -33,36 +31,27 @@ const Consumo = () => {
 
   const [filtroFecha, setFiltroFecha]   = useState('todos')
 
-  const cargarDatos = async () => {
-    try {
-      const [prodRes, consRes] = await Promise.all([
-        api.get('/productos'),
-        api.get('/consumo')
-      ])
-      setProductos(prodRes.data.filter(p => p.activo === 1))
-      setConsumos(consRes.data)
-    } catch (err) {
-      setError('Error al cargar datos')
-    } finally {
-      setCargando(false)
-    }
-  }
+  const cargarDatos = () => Promise.all([
+    api.get('/productos'),
+    api.get('/consumo')
+  ]).then(([prodRes, consRes]) => {
+    setProductos(prodRes.data.filter(p => p.activo === 1))
+    setConsumos(consRes.data)
+  }).catch(() => {
+    setError('Error al cargar datos')
+  }).finally(() => setCargando(false))
 
   useEffect(() => { cargarDatos() }, [])
 
-  useEffect(() => {
-    if (!busqueda.trim()) { setResultados([]); return setTotalResultados(0) }
-    // Mismo orden por prioridad que el buscador de productos: al escribir
-    // "leche" tiene que salir primero "Leche", no "Crema de leche".
-    const todos = buscarProductos(productos, busqueda)
-    setTotalResultados(todos.length)
-    setResultados(todos.slice(0, 8))
-  }, [busqueda, productos])
+  // Mismo orden por prioridad que el buscador de productos: al escribir
+  // "leche" tiene que salir primero "Leche", no "Crema de leche".
+  const coincidencias = busqueda.trim() && !productoSeleccionado ? buscarProductos(productos, busqueda) : []
+  const resultados = coincidencias.slice(0, 8)
+  const totalResultados = coincidencias.length
 
   const seleccionarProducto = (p) => {
     setProductoSeleccionado(p)
     setBusqueda(p.nombre)
-    setResultados([])
     setCantidad('')
     setError('')
   }

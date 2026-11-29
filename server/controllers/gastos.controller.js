@@ -1,4 +1,7 @@
 const { db } = require('../db')
+const { esAdmin } = require('../utils/permisos')
+const { exigirCaja, registrar, compensar } = require('../utils/monetario')
+const { ejecutarOperacion, errorOperacion } = require('../utils/operaciones')
 const { ahora } = require('../utils/fecha')
 
 const CATEGORIAS = [
@@ -12,13 +15,19 @@ const getAll = (req, res) => {
     const { fecha_desde, fecha_hasta, categoria, estado } = req.query
 
     let sql = `
-      SELECT g.*, u.nombre AS usuario_nombre, ua.nombre AS anulado_por_nombre
+      SELECT g.*, u.nombre AS usuario_nombre, ua.nombre AS anulado_por_nombre,
+        EXISTS (SELECT 1 FROM movimientos_caja m WHERE m.gasto_id = g.id AND m.tipo = 'gasto'
+          AND NOT EXISTS (SELECT 1 FROM movimientos_caja r WHERE r.compensa_id = m.id)) AS reintegro_pendiente
       FROM gastos g
       LEFT JOIN usuarios u  ON g.usuario_id  = u.id
       LEFT JOIN usuarios ua ON g.anulado_por = ua.id
       WHERE 1=1
     `
     const params = []
+    if (!esAdmin(req.usuario)) {
+      sql += ' AND g.caja_id IN (SELECT id FROM caja WHERE usuario_id = ?)'
+      params.push(req.usuario.id)
+    }
 
     if (fecha_desde) { sql += ' AND date(g.creado_en) >= ?'; params.push(fecha_desde) }
     if (fecha_hasta) { sql += ' AND date(g.creado_en) <= ?'; params.push(fecha_hasta) }
@@ -54,7 +63,7 @@ const getAll = (req, res) => {
 // ─── RESUMEN ───────────────────────────────────────────────────────────────
 const getResumen = (req, res) => {
   try {
-    const hoy      = new Date().toLocaleDateString('sv-SE')
+    const hoy      = ahora().slice(0, 10)
     const mes      = hoy.slice(0, 7)
 
     const hoy_  = db.prepare(`
@@ -74,27 +83,29 @@ const getResumen = (req, res) => {
 
 // ─── CREAR ─────────────────────────────────────────────────────────────────
 const crear = (req, res) => {
-  const { descripcion, monto, categoria } = req.body || {}
-
-  if (!descripcion || !descripcion.trim())
-    return res.status(400).json({ error: 'La descripción es obligatoria' })
-
-  const valor = Number(monto)
-  if (!valor || valor <= 0)
-    return res.status(400).json({ error: 'El monto debe ser mayor a cero' })
-
-  if (categoria && !CATEGORIAS.includes(categoria))
-    return res.status(400).json({ error: `Categoría inválida. Opciones: ${CATEGORIAS.join(', ')}` })
+  const { descripcion, monto, categoria, medio = 'efectivo' } = req.body || {}
 
   try {
-    const result = db.prepare(`
-      INSERT INTO gastos (usuario_id, descripcion, monto, categoria, creado_en)
-      VALUES (?, ?, ?, ?, ?)
-    `).run(req.usuario?.id || null, descripcion.trim(), valor, categoria || 'Otros', ahora())
-
-    res.status(201).json({ id: result.lastInsertRowid, mensaje: 'Gasto registrado' })
+    const resultado = ejecutarOperacion(req, 'gastos.crear', () => {
+      if (typeof descripcion !== 'string' || !descripcion.trim())
+        throw errorOperacion(400, 'La descripción es obligatoria')
+      const valor = typeof monto === 'string' && monto.trim() ? Number(monto) : monto
+      if (!Number.isSafeInteger(valor) || valor <= 0)
+        throw errorOperacion(400, 'El importe debe ser un entero mayor a cero')
+      if (categoria && !CATEGORIAS.includes(categoria))
+        throw errorOperacion(400, `Categoría inválida. Opciones: ${CATEGORIAS.join(', ')}`)
+      const caja = exigirCaja(req.usuario)
+      const fecha = ahora()
+      const result = db.prepare(`
+        INSERT INTO gastos (usuario_id, descripcion, monto, categoria, creado_en, caja_id)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).run(req.usuario.id, descripcion.trim(), valor, categoria || 'Otros', fecha, caja.id)
+      registrar({ caja, usuario: req.usuario, gasto: result.lastInsertRowid, tipo: 'gasto', medio, monto: valor, fecha })
+      return { id: result.lastInsertRowid, mensaje: 'Gasto registrado' }
+    })
+    res.status(201).json(resultado)
   } catch (err) {
-    res.status(500).json({ error: err.message })
+    res.status(err.status ?? 500).json({ error: err.status ? err.message : 'No se pudo registrar el gasto' })
   }
 }
 
@@ -104,29 +115,43 @@ const anular = (req, res) => {
   const { motivo } = req.body || {}
 
   try {
-    const gasto = db.prepare("SELECT * FROM gastos WHERE id = ? AND estado = 'registrado'").get(req.params.id)
-    if (!gasto) return res.status(404).json({ error: 'Gasto no encontrado o ya anulado' })
-
-    db.prepare(`
-      UPDATE gastos
-      SET estado = 'anulado', anulado_por = ?, anulado_en = ?, motivo_anulacion = ?
-      WHERE id = ?
-    `).run(req.usuario?.id || null, ahora(), motivo || null, req.params.id)
-
+    db.transaction(() => {
+      const gasto = db.prepare("SELECT * FROM gastos WHERE id = ? AND estado = 'registrado'").get(req.params.id)
+      if (!gasto) throw errorOperacion(404, 'Gasto no encontrado o ya anulado')
+      if (req.body?.reintegro === true) reintegrar(req.usuario, gasto.id)
+      db.prepare(`
+        UPDATE gastos SET estado = 'anulado', anulado_por = ?, anulado_en = ?, motivo_anulacion = ?
+        WHERE id = ?
+      `).run(req.usuario.id, ahora(), motivo || null, gasto.id)
+    }).immediate()
     res.json({ mensaje: 'Gasto anulado' })
   } catch (err) {
-    res.status(500).json({ error: err.message })
+    res.status(err.status ?? 500).json({ error: err.status ? err.message : 'No se pudo anular el gasto' })
   }
 }
 
-// ─── TOTAL PARA CIERRE DE CAJA ─────────────────────────────────────────────
-// Todo gasto registrado descuenta del efectivo de la caja.
-const totalEnPeriodo = (desde, hasta = null) => db.prepare(`
-  SELECT COALESCE(SUM(monto), 0) AS total, COUNT(*) AS cantidad
-  FROM gastos
-  WHERE estado = 'registrado'
-    AND creado_en >= ?
-    AND creado_en <= COALESCE(?, datetime('now', 'localtime'))
-`).get(desde, hasta)
+const reintegrar = (usuario, gastoId) => {
+  const originales = db.prepare(`
+    SELECT m.* FROM movimientos_caja m WHERE m.gasto_id = ? AND m.tipo = 'gasto'
+    AND NOT EXISTS (SELECT 1 FROM movimientos_caja c WHERE c.compensa_id = m.id)
+  `).all(gastoId)
+  if (!originales.length) throw errorOperacion(409, 'No hay un gasto monetario pendiente de reintegro')
+  compensar(usuario, originales, 'reintegro', 'Reintegro efectivo del gasto')
+}
 
-module.exports = { getAll, getResumen, crear, anular, totalEnPeriodo, CATEGORIAS }
+const devolver = (req, res) => {
+  try {
+    const resultado = ejecutarOperacion(req, 'gastos.reintegrar', () => {
+      if (req.body?.confirmado !== true) throw errorOperacion(400, 'Confirmá el reintegro')
+      if (!db.prepare("SELECT id FROM gastos WHERE id = ? AND estado = 'anulado'").get(req.params.id))
+        throw errorOperacion(409, 'El gasto debe estar anulado')
+      reintegrar(req.usuario, req.params.id)
+      return { mensaje: 'Reintegro registrado' }
+    })
+    res.json(resultado)
+  } catch (err) {
+    res.status(err.status ?? 500).json({ error: err.status ? err.message : 'No se pudo registrar el reintegro' })
+  }
+}
+
+module.exports = { getAll, getResumen, crear, anular, devolver }

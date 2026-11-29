@@ -54,6 +54,18 @@ function Terminar {
   exit $Codigo
 }
 
+function Enviar-Aviso {
+  param([string] $Archivo, [int] $Ventas, [bool] $Verificado)
+  $correo = & $nodeCmd (Join-Path $RUTA_SCRIPT 'avisar.js') $Archivo $Ventas $Verificado 2>&1
+  if ($LASTEXITCODE -eq 0) {
+    Escribir-Log "Correo de aviso enviado: $correo"
+  } elseif ($LASTEXITCODE -eq 2) {
+    Escribir-Log "Sin correo: $correo"
+  } else {
+    Escribir-Log "Falló el aviso por correo: $correo" 'AVISO'
+  }
+}
+
 # ─── 1. Comprobaciones previas ────────────────────────────────────────────────
 Escribir-Log "=== Respaldo a la nube iniciado ==="
 
@@ -65,20 +77,6 @@ if (-not (Test-Path -LiteralPath $DB_PATH)) {
 $nodeCmd = Get-Command node -EA SilentlyContinue
 if (-not $nodeCmd) {
   Escribir-Log 'Node no está en el PATH. Instalá Node.js en esta máquina.' 'ERROR'
-  Terminar 1
-}
-
-$rclone = Get-Command rclone -EA SilentlyContinue
-if (-not $rclone) {
-  Escribir-Log 'rclone no está instalado. Ver LEEME.md (paso 1).' 'ERROR'
-  Terminar 1
-}
-
-# Que el remoto esté configurado. --dry-run no sube nada pero falla si
-# el remoto no existe o al token le venció.
-& rclone lsd $Destino --max-depth 1 *> $null
-if ($LASTEXITCODE -ne 0) {
-  Escribir-Log "El remoto '$Destino' no responde. Corré 'rclone config' o reconectá con 'rclone config reconnect gdrive:'." 'ERROR'
   Terminar 1
 }
 
@@ -110,7 +108,8 @@ try {
   New-Item -ItemType Directory -Path $LOCAL_DIR -Force | Out-Null
 
   $sello   = Get-Date -Format 'yyyy-MM-dd_HHmmss'
-  $archivo = "adai-nube-$sello.db"
+  $sufijo  = [guid]::NewGuid().ToString('N')
+  $archivo = "adai-nube-$sello-$sufijo.db"
   $local   = Join-Path $LOCAL_DIR $archivo
 
   Escribir-Log "Creando respaldo verificado: $archivo"
@@ -138,28 +137,58 @@ try {
     Terminar 0
   }
 
+  $rclone = Get-Command rclone -EA SilentlyContinue
+  if (-not $rclone) {
+    Escribir-Log 'rclone no está instalado. Ver LEEME.md (paso 1).' 'ERROR'
+    Terminar 1
+  }
+
+  # Que el remoto esté configurado. --dry-run no sube nada pero falla si
+  # el remoto no existe o al token le venció.
+  & $rclone lsd $Destino --max-depth 1 *> $null
+  if ($LASTEXITCODE -ne 0) {
+    Escribir-Log "El remoto '$Destino' no responde. Corré 'rclone config' o reconectá con 'rclone config reconnect gdrive:'." 'ERROR'
+    Terminar 1
+  }
+
   # ─── 3. Subir a Drive ────────────────────────────────────────────────────
   Escribir-Log "Subiendo a $Destino ..."
   $rcloneArgs = @('copyto', $local, "$Destino/$archivo")
-  & rclone @rcloneArgs 2>&1 | ForEach-Object { Escribir-Log "  rclone: $_" }
+  & $rclone @rcloneArgs 2>&1 | ForEach-Object { Escribir-Log "  rclone: $_" }
   if ($LASTEXITCODE -ne 0) {
     Escribir-Log 'Falló la subida a Drive. El respaldo local quedó igual.' 'ERROR'
     Terminar 3
   }
 
   # ─── 4. Confirmar que lo que quedó arriba es lo mismo ───────────────────
-  & rclone check "$Destino/$archivo" $local --download 2>&1 | ForEach-Object { Escribir-Log "  check: $_" }
-  $verificado = ($LASTEXITCODE -eq 0)
-  if ($verificado) {
+  $copiaVerificada = $local + '.verificacion'
+  try {
+    & $rclone copyto "$Destino/$archivo" $copiaVerificada 2>&1 |
+      ForEach-Object { Escribir-Log "  check: $_" }
+    $verificado = ($LASTEXITCODE -eq 0) -and
+      (Test-Path -LiteralPath $copiaVerificada -PathType Leaf) -and
+      ((Get-FileHash -LiteralPath $copiaVerificada).Hash -eq (Get-FileHash -LiteralPath $local).Hash)
+
+    if (-not $verificado) {
+      Escribir-Log 'La copia remota no pudo verificarse. Se conserva el respaldo local.' 'ERROR'
+      Enviar-Aviso -Archivo $archivo -Ventas $info.ventas -Verificado $false
+      Terminar 4
+    }
     Escribir-Log "Subida verificada: $archivo está en Drive y coincide byte a byte."
-  } else {
-    Escribir-Log 'La copia en Drive NO coincide con el archivo local. Revisá la conexión.' 'ERROR'
+  } finally {
+    if (Test-Path -LiteralPath $copiaVerificada) {
+      Remove-Item -LiteralPath $copiaVerificada -Force
+    }
   }
 
   # ─── 5. Limpieza: la nube y el disco ────────────────────────────────────
   if (-not $SoloSubir) {
-    & rclone delete $Destino --min-age "${DiasEnNube}d" --include "adai-nube-*.db" 2>&1 |
+    & $rclone delete $Destino --min-age "${DiasEnNube}d" --include "adai-nube-*.db" 2>&1 |
       ForEach-Object { Escribir-Log "  limpieza nube: $_" }
+    if ($LASTEXITCODE -ne 0) {
+      Escribir-Log 'El respaldo quedó verificado, pero falló la limpieza remota.' 'ERROR'
+      Terminar 5
+    }
     Escribir-Log "Limpieza en la nube: se borran los de más de $DiasEnNube días."
 
     $locales = Get-ChildItem -LiteralPath $LOCAL_DIR -Filter 'adai-nube-*.db' -EA SilentlyContinue |
@@ -173,12 +202,7 @@ try {
 
   # ─── 6. Aviso por correo (si está configurado) ─────────────────────────
   # Best effort: que falle el mail NO da por fallado el respaldo.
-  $correo = & $nodeCmd (Join-Path $RUTA_SCRIPT 'avisar.js') $archivo $info.ventas $verificado 2>&1
-  if ($LASTEXITCODE -eq 0) {
-    Escribir-Log "Correo de aviso enviado: $correo"
-  } else {
-    Escribir-Log "Sin correo: $correo" 'AVISO'
-  }
+  Enviar-Aviso -Archivo $archivo -Ventas $info.ventas -Verificado $true
 
   Escribir-Log "=== Respaldo terminado correctamente ==="
   Terminar 0

@@ -1,12 +1,16 @@
+import useOperacion from '../../api/useOperacion'
+import IndicadoresFinancieros from '../../components/IndicadoresFinancieros'
 import { useState, useEffect } from 'react'
 import api from '../../api/axios'
 import { useAuth } from '../../context/AuthContext'
 import { numeroDecimal } from '../../utils/validar'
 
-const formatGs    = n => `Gs. ${Number(n).toLocaleString('es-PY')}`
+const formatGs    = n => n == null ? '—' : `Gs. ${Number(n).toLocaleString('es-PY')}`
 const formatFecha = f => new Date(f).toLocaleString('es-PY', { dateStyle: 'short', timeStyle: 'short' })
 
 const Caja = () => {
+  const operar = useOperacion()
+  const [ajuste, setAjuste] = useState(null)
   const { usuario }   = useAuth()
   const [cajaActiva, setCajaActiva]   = useState(null)
   const [historial, setHistorial]     = useState([])
@@ -72,6 +76,18 @@ const Caja = () => {
       await cargarDatos()
     } catch (err) {
       setError(err.response?.data?.error || 'Error al cerrar caja')
+    }
+  }
+
+  const registrarAjuste = async event => {
+    event.preventDefault()
+    setError('')
+    try {
+      await operar('POST', `/caja/${cajaActiva.id}/ajustes`, { ...ajuste, monto: Number(ajuste.monto) })
+      setAjuste(null)
+      await cargarDatos()
+    } catch (err) {
+      setError(err.response?.data?.error || 'No se pudo confirmar el movimiento')
     }
   }
 
@@ -168,7 +184,32 @@ const Caja = () => {
           )}
 
           {/* Resumen de cierre */}
-          {cierreDatos && (
+                {usuario?.rol === 'admin' && cajaActiva && (
+              <div className="mt-4">
+                {ajuste ? <form className="flex flex-wrap items-end gap-2 text-sm" onSubmit={registrarAjuste}>
+                  <label>Movimiento
+                    <select className="block border rounded p-1" value={ajuste.tipo} onChange={e => setAjuste({ ...ajuste, tipo: e.target.value })}>
+                      <option value="ingreso">Otro ingreso</option>
+                      <option value="retiro">Otro retiro</option>
+                    </select>
+                  </label>
+                  <label>Importe
+                    <input className="block border rounded p-1 w-28" type="number" min="1" required
+                      value={ajuste.monto} onChange={e => setAjuste({ ...ajuste, monto: e.target.value })} />
+                  </label>
+                  <label>Motivo
+                    <input className="block border rounded p-1" required value={ajuste.motivo}
+                      onChange={e => setAjuste({ ...ajuste, motivo: e.target.value })} />
+                  </label>
+                  <button className="text-emerald-700">Registrar movimiento</button>
+                  <button type="button" onClick={() => setAjuste(null)}>Cancelar</button>
+                </form> : <button className="text-sm text-emerald-700"
+                  onClick={() => setAjuste({ tipo: 'ingreso', monto: '', motivo: '' })}>Otro movimiento de efectivo</button>}
+              </div>
+            )}
+
+            {cierreDatos?.indicadores && <IndicadoresFinancieros datos={cierreDatos.indicadores} />}
+      {cierreDatos && (
             <div className="bg-white rounded-xl shadow-sm p-6 border-2 border-emerald-200">
               <h3 className="font-semibold text-gray-800 mb-4">Resumen del día</h3>
               <div className="space-y-2 text-sm">
@@ -177,10 +218,10 @@ const Caja = () => {
                   { label: 'Total ventas del día', valor: cierreDatos.total_ventas,    color: 'text-gray-700' },
                   { label: 'Solo efectivo',        valor: cierreDatos.total_efectivo,  color: 'text-gray-700' },
                   { label: 'Costo de lo vendido',  valor: cierreDatos.costo_vendido,   color: 'text-red-500'  },
-                  { label: 'Ganancia bruta',       valor: cierreDatos.ganancia_bruta,  color: 'text-emerald-600', bold: true },
+
                   { label: 'Efectivo esperado',    valor: cierreDatos.esperado,        color: 'text-gray-700' },
                   { label: 'Monto contado',        valor: cierreDatos.monto_final,     color: 'text-gray-700' },
-                ].map(({ label, valor, color, bold }) => (
+                ].filter(({ valor }) => valor !== undefined).map(({ label, valor, color, bold }) => (
                   <div key={label} className="flex justify-between">
                     <span className={`text-gray-500 ${bold ? 'font-semibold' : ''}`}>{label}</span>
                     <span className={`${color} ${bold ? 'font-bold text-base' : 'font-medium'}`}>
@@ -190,7 +231,7 @@ const Caja = () => {
                 ))}
                 <div className={`flex justify-between pt-2 border-t font-semibold ${cierreDatos.diferencia >= 0 ? 'text-emerald-600' : 'text-red-500'}`}>
                   <span>Diferencia</span>
-                  <span>{cierreDatos.diferencia >= 0 ? '+' : ''}{formatGs(cierreDatos.diferencia)}</span>
+                  <span>{cierreDatos.diferencia != null && cierreDatos.diferencia >= 0 ? '+' : ''}{formatGs(cierreDatos.diferencia)}</span>
                 </div>
               </div>
               <button
@@ -235,7 +276,7 @@ const Caja = () => {
                     <td className="px-4 py-3 text-gray-600 text-xs">{c.cerrada_en ? formatFecha(c.cerrada_en) : <span className="text-gray-300">—</span>}</td>
                     <td className="px-4 py-3 text-gray-700">{c.usuario_nombre}</td>
                     <td className="px-4 py-3 text-right text-gray-700">{formatGs(c.monto_inicial)}</td>
-                    <td className="px-4 py-3 text-right text-gray-700">{c.monto_final ? formatGs(c.monto_final) : <span className="text-gray-300">—</span>}</td>
+                    <td className="px-4 py-3 text-right text-gray-700">{c.monto_final != null ? formatGs(c.monto_final) : <span className="text-gray-300">—</span>}</td>
                     <td className="px-4 py-3 text-center">
                       <span className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${c.estado === 'abierta' ? 'bg-emerald-100 text-emerald-700' : 'bg-gray-100 text-gray-500'}`}>
                         {c.estado}

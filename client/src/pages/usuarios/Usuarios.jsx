@@ -1,9 +1,7 @@
 import { useState, useEffect } from 'react'
 import api from '../../api/axios'
-import { useAuth } from '../../context/AuthContext'
 
 const Usuarios = () => {
-  const { usuario: currentUser } = useAuth()
   const [usuarios, setUsuarios] = useState([])
   const [cargando, setCargando] = useState(true)
   const [error, setError] = useState('')
@@ -16,16 +14,11 @@ const Usuarios = () => {
   const [cambiandoPass, setCambiandoPass] = useState(null)
   const [passForm, setPassForm] = useState({ password_actual: '', password_nuevo: '' })
 
-  const cargar = async () => {
-    try {
-      const { data } = await api.get('/usuarios')
-      setUsuarios(data)
-    } catch (err) {
-      setError('Error al cargar usuarios')
-    } finally {
-      setCargando(false)
-    }
-  }
+  const cargar = () => api.get('/usuarios').then(({ data }) => {
+    setUsuarios(data)
+  }).catch(() => {
+    setError('Error al cargar usuarios')
+  }).finally(() => setCargando(false))
 
   useEffect(() => { cargar() }, [])
 

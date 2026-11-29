@@ -1,5 +1,8 @@
+const { cobrarDeudas } = require('../utils/cobros')
+const { ejecutarOperacion, errorOperacion } = require('../utils/operaciones')
 const { db } = require('../db')
 const { ahora } = require('../utils/fecha')
+const { saldoPendiente } = require('../utils/fiado')
 
 // Deuda pendiente de un cliente.
 //
@@ -15,22 +18,14 @@ const { ahora } = require('../utils/fecha')
 // El fiado de las mixtas sale de pago_detalle, que es texto JSON. Se usa
 // json_extract sobre el valor de cada elemento: el CAST a REAL de j.value
 // daria 0 porque ahi va el objeto entero serializado, no el numero.
+const DEUDA_INDETERMINADA = `EXISTS (
+  SELECT 1 FROM ventas v WHERE v.cliente_id = c.id AND (${saldoPendiente}) IS NULL
+)`
+
 const DEUDA_CLIENTE = `
   COALESCE((
-    SELECT SUM(v.total) FROM ventas v
-    WHERE v.cliente_id = c.id
-      AND v.tipo_pago = 'fiado'
-      AND v.fiado_pagada = 0
-      AND v.estado = 'completada'
-  ), 0) + COALESCE((
-    SELECT SUM(json_extract(j.value, '$.monto'))
-    FROM ventas v, json_each(v.pago_detalle) j
-    WHERE v.cliente_id = c.id
-      AND v.tipo_pago = 'mixto'
-      AND v.fiado_pagada = 0
-      AND v.estado = 'completada'
-      AND v.pago_detalle IS NOT NULL
-      AND json_extract(j.value, '$.tipo') = 'fiado'
+    SELECT SUM(${saldoPendiente}) FROM ventas v
+    WHERE v.cliente_id = c.id AND v.fiado_pagada = 0 AND v.estado = 'completada'
   ), 0)
 `
 
@@ -38,7 +33,7 @@ const getAll = (req, res) => {
   try {
     const clientes = db.prepare(`
       SELECT c.*,
-        ${DEUDA_CLIENTE} AS deuda_total
+        ${DEUDA_CLIENTE} AS deuda_total, ${DEUDA_INDETERMINADA} AS deuda_indeterminada
       FROM clientes c
       ORDER BY c.nombre
     `).all()
@@ -51,7 +46,7 @@ const getAll = (req, res) => {
 const getById = (req, res) => {
   try {
     const cliente = db.prepare(`
-      SELECT c.*, ${DEUDA_CLIENTE} AS deuda_total
+      SELECT c.*, ${DEUDA_CLIENTE} AS deuda_total, ${DEUDA_INDETERMINADA} AS deuda_indeterminada
       FROM clientes c
       WHERE c.id = ?
     `).get(req.params.id)
@@ -67,43 +62,29 @@ const getHistorial = (req, res) => {
     // Incluye las ventas mixtas que quedaron con saldo fiado, que antes no
     // aparecian porque solo se buscaban las de condicion_venta = 'credito'.
     const ventas = db.prepare(`
-      SELECT v.id, v.numero_factura, v.total, v.tipo_pago,
+      SELECT v.id, v.numero_factura, v.total, v.tipo_pago, v.usuario_id,
              v.condicion_venta, v.estado, v.fiado_pagada, v.creado_en,
              v.pago_detalle,
              CASE
-               WHEN v.tipo_pago = 'fiado' AND v.fiado_pagada = 0 AND v.estado = 'completada'
-                 THEN v.total
-               WHEN v.tipo_pago = 'mixto' AND v.fiado_pagada = 0 AND v.estado = 'completada'
-                 THEN COALESCE((
-                   SELECT SUM(json_extract(j.value, '$.monto'))
-                   FROM json_each(v.pago_detalle) j
-                   WHERE json_extract(j.value, '$.tipo') = 'fiado'
-                 ), 0)
+               WHEN v.fiado_pagada = 0 AND v.estado = 'completada' THEN ${saldoPendiente}
                ELSE 0
              END AS monto_fiado
       FROM ventas v
       WHERE v.cliente_id = ?
-        AND (
-          (v.tipo_pago = 'fiado' AND v.fiado_pagada = 0)
-          OR (
-            v.tipo_pago = 'mixto' AND v.fiado_pagada = 0
-            AND v.pago_detalle IS NOT NULL
-            AND EXISTS (
-              SELECT 1 FROM json_each(v.pago_detalle) j
-              WHERE json_extract(j.value, '$.tipo') = 'fiado'
-            )
-          )
-        )
+        AND v.fiado_pagada = 0 AND (${saldoPendiente}) > 0
       ORDER BY v.creado_en DESC
     `).all(req.params.id)
-    res.json(ventas)
+    res.json(req.usuario.rol === 'admin' ? ventas : ventas.map(v => ({
+      id: v.id, monto_fiado: v.monto_fiado, creado_en: v.creado_en,
+      estado: v.estado, propia: v.usuario_id === req.usuario.id
+    })))
   } catch (err) {
     res.status(500).json({ error: err.message })
   }
 }
 
 const create = (req, res) => {
-  const { nombre, ruc_ci, telefono, email } = req.body
+  const { nombre, ruc_ci, telefono, email } = req.body ?? {}
     if (!nombre?.trim())       return res.status(400).json({ error: 'El nombre es obligatorio' })
     if (nombre.length > 100)   return res.status(400).json({ error: 'Nombre demasiado largo' })
     if (telefono?.length > 20) return res.status(400).json({ error: 'Teléfono inválido' })
@@ -120,8 +101,8 @@ const create = (req, res) => {
 }
 
 const update = (req, res) => {
-  const { nombre, ruc_ci, telefono, email } = req.body
-  if (!nombre) return res.status(400).json({ error: 'El nombre es obligatorio' })
+  const { nombre, ruc_ci, telefono, email } = req.body ?? {}
+  if (typeof nombre !== 'string' || !nombre.trim()) return res.status(400).json({ error: 'El nombre es obligatorio' })
 
   try {
     const result = db.prepare(`
@@ -149,4 +130,25 @@ const remove = (req, res) => {
   }
 }
 
-module.exports = { getAll, getById, getHistorial, create, update, remove }
+const cobrarSaldo = (req, res) => {
+  const cliente = Number(req.params.id)
+  try {
+    const resultado = ejecutarOperacion(req, 'fiado.cobrar_cliente', () => {
+      const deudas = db.prepare(`
+        SELECT v.id, v.total, ${saldoPendiente} AS saldo FROM ventas v
+        WHERE v.cliente_id = ? AND v.estado = 'completada' AND v.fiado_pagada = 0
+          AND v.tipo_pago IN ('fiado','mixto')
+        ORDER BY v.creado_en, v.id
+      `).all(cliente)
+      return cobrarDeudas(req.usuario, cliente, deudas, req.body?.monto, req.body?.medio)
+    }, () => {
+      if (!db.prepare('SELECT 1 FROM clientes WHERE id = ?').get(cliente))
+        throw errorOperacion(404, 'Cliente no encontrado')
+    })
+    res.json(resultado)
+  } catch (err) {
+    res.status(err.status ?? 500).json({ error: err.status ? err.message : 'No se pudo registrar el cobro' })
+  }
+}
+
+module.exports = { getAll, getById, getHistorial, cobrarSaldo, create, update, remove }

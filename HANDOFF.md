@@ -1,0 +1,260 @@
+# Adai POS System — HANDOFF
+
+
+## Usabilidad y ensayo sobre respaldo del 29 de noviembre de 2026
+
+Antes del cambio, un producto ya tenía un solo stock. Las presentaciones
+indicaban cuánto tomar de ese stock y tenían códigos y precios propios.
+En Nueva Venta se comparaban paquetes del carrito con unidades de
+inventario. Quitar una fila podía quitar también otras presentaciones
+del mismo producto. En Compras, cambiar la presentación dejaba el
+costo anterior y la opción de comprar en unidades podía quedar oculta.
+
+- Productos, compras, ventas e inventario usan los mismos términos y
+  equivalencias. Una edición de ficha conserva el stock si el operador
+  no lo cambió. Si lo cambió, verifica que el saldo contado siga vigente.
+  Compras, ventas y reposición comprueban el contenido mostrado antes
+  de convertir cantidades. Las ventas nuevas guardan el costo vigente
+  por unidad de inventario. Si la ficha histórica carece de costo,
+  pueden usar el costo conocido de la presentación convertido a unidad.
+  Los detalles ya guardados conservan sus importes.
+- Reposición desde Nueva Venta usa el permiso de administrador. Las
+  compras nuevas siguen el contrato de Compras. La mercadería existente
+  y el ajuste positivo quedan en `reposiciones_stock` con su movimiento,
+  actor, motivo y cantidad de inventario, sin mover caja ni costo. El
+  cálculo de cantidad, el movimiento y la protección de idempotencia
+  comparten la transacción de escritura.
+- Clientes cobra desde un diálogo móvil. Un cobro por cliente distribuye
+  el monto desde la venta más antigua e identifica cada movimiento de
+  caja. Se conserva el cobro por venta. Cuando hay saldo indeterminado
+  se habilitan únicamente las ventas con evidencia suficiente.
+- El ensayo usa el inicializador de esquema en una conexión explícita a
+  la copia. Rechaza la ruta operativa, el directorio `server` y un origen
+  con sidecars. Contrasta filas y saldos, repite el inicializador y valida
+  un archivo de rollback separado. [Script](scripts/ensayar-migracion.js)
+
+**Ensayo real sobre un duplicado del snapshot de la raíz.** Resultado
+`compatible_con_condiciones`. 17 tablas previas, 22 posteriores, 23
+diferencias esperadas, 0 inesperadas, integridad `ok` y 0 infracciones
+de claves foráneas antes y después. La copia de rollback conserva la
+misma huella del snapshot. El informe se guardó en
+`%TEMP%/adai-ensayo-migracion-86M8lZ/informe.json`.
+
+El respaldo contiene una caja abierta. Cerrá las cajas abiertas usando
+la versión de origen, generá un respaldo nuevo y repetí el ensayo en
+la ventana de mantenimiento. El diagnóstico conserva históricos con
+costo desconocido y cajas sin vínculo. En la copia hay 337 renglones
+de venta y 565 consumos sin costo, y 1.616 líneas empaquetadas sin
+cantidad base registrada con movimiento único para reconstrucción.
+Los reportes financieros reflejan estas limitaciones. A19 continúa
+condicionado a verificar el régimen y el procedimiento fiscal aplicable.
+
+### Actualización y rollback
+
+1. Revisar el informe, cerrar cajas con la versión anterior, coordinar
+   una ventana sin operaciones y generar una copia SQLite verificada
+   con el procedimiento del local.
+2. Repetir el ensayo con la copia del día. Comparar integridad y saldos
+   de apertura. Conservar el snapshot previo y los archivos de la versión
+   anterior por fuera del repositorio.
+3. En la ventana aprobada, aplicar el procedimiento de actualización
+   acordado. Validar el arranque, el build servido, existencias, deudas
+   y caja antes de reabrir al público.
+4. Si hay que volver, preservar el estado posterior, coordinar la
+   exclusión de ADAI y respaldos, y verificar la copia previa usando el
+   procedimiento de restauración. Restablecer la versión previa y
+   cotejar los saldos. Si hubo operaciones posteriores, guardar y
+   conciliar esos movimientos antes de reemplazar datos.
+
+### Verificación de esta intervención
+
+- `npm --prefix server test`: 22 pruebas y subpruebas. Incluye
+  conversiones, anulaciones con contenido editado, reposiciones
+  simultáneas, cobro agregado e idempotencia, autenticación, integridad
+  SQLite y ensayo sintético con rollback.
+- `npm --prefix client run lint` y `npm --prefix client run build`: correctos.
+- `node --test server/test/ui.edge.cjs`: Edge con build de producción,
+  carrito con dos presentaciones, reposición y descuento en escritorio,
+  modal de fiado parcial y total con búsqueda y posición conservadas en móvil.
+- Operación y snapshot de entrada intactos. Pruebas HTTP y navegador
+  usaron bases sintéticas, puerto loopback y bloqueo de SMTP.
+
+## Resolución de A16 a A23
+
+La línea base de esta intervención fue main, HEAD a554cf5, con el trabajo
+de la auditoría anterior en el árbol local y el índice vacío. Pasaron 13
+pruebas iniciales, lint y build. Se preservó el historial de hallazgos
+original debajo de esta sección.
+
+| ID | Resultado y evidencia sintética | Pendiente o límite |
+| --- | --- | --- |
+| A16 | Dashboard, Caja, JSON, gráficas y Excel usan el mismo cálculo. El caso de Gs. 1.000.000 en ventas con 400.000 de costo, 50.000 de gastos y 20.000 de consumo produce 600.000, 550.000 y 530.000. | Los resultados son operativos y conservan IVA incluido. Un filtro por producto, cliente o modalidad no asigna gastos ni consumo del período a esas ventas. El saldo es el pendiente actual de las ventas incluidas. |
+| A17 | Matriz del servidor por capacidad y alcance. APIs de catálogo filtran costos, ventas y caja verifican propietario, reportes y administración requieren admin. El historial de un cliente entrega al cajero los datos mínimos para cobrar. | Hay una caja abierta por local. Un cajero usa su sesión asignada. Un administrador puede operar en la caja activa del local, manteniendo su identidad en el movimiento. |
+| A18 | Los pagos, cobros parciales y totales, gastos, ingresos, retiros, reintegros y devoluciones se registran por sesión y medio. El cierre conserva su foto inmutable. El caso cruza dos días, dos medios y devolución posterior. | El histórico anterior al registro no atribuye medios de cobro sin evidencia. La anulación de negocio y el movimiento de dinero son acciones independientes. |
+| A19 | El registro comercial no consume correlativo. El modo preimpreso explícito conserva una versión fiscal y controla vigencia, numeración y rango autorizado. Pruebas sintéticas de límite y agotamiento. | La emisión fiscal del comercio requiere confirmar régimen, tipo, fecha de obligatoriedad SIFEN, numeración autorizada, descuento, redondeo y documentos de reversión. No activar el modo preimpreso sobre la instalación en uso con esta información incompleta. |
+| A20 | La clave UUID vincula usuario, operación, huella canónica y respuesta en la misma transacción. Se aplicó a ventas, compras, cobros, gastos, ajustes y compensaciones. Se probó concurrencia, 409, replay tras reinicio y rol degradado. | El navegador reserva la clave en la pestaña y la conserva ante una respuesta ambigua. En HTTP sin contexto seguro, la reserva se aplica a la misma ruta por usuario. Confirmar la operación antes de cerrar la pestaña o iniciar otra solicitud si se perdió la respuesta. Restaurar una copia retrocede al contenido de su registro y claves. |
+| A21 | Restauración en ubicación temporal, validación previa al cambio, respaldo verificado, preservación del original, diario de fases, control postinstalación y reversión automática de estados sin confirmación. Una restauración confirmada invalida JWT anteriores. | Se ensayaron interrupciones de proceso y exclusión de lectores. Quedan fuera cortes eléctricos, fallos físicos y proveedores externos. En Windows no se puede sincronizar el directorio mediante la implementación usada. |
+| A22 | Reserva en un SQLite separado mediante BEGIN EXCLUSIVE. Cinco procesos compitieron antes de abrir la base operativa, uno pasó y otro pudo adquirir tras terminar abruptamente el ganador. | Si queda un lock de versiones anteriores con PID posiblemente reutilizado, comprobar el proceso en una ventana de mantenimiento antes de apartarlo. No mezclar binarios antiguos y nuevos. |
+| A23 | Cantidad base histórica disponible o reconstruida con un movimiento inequívoco. Resultados indeterminados cuando falta evidencia. Se conserva último costo de compra con antecedente reversible y se respetan cambios manuales posteriores. | La conciliación sobre una copia autorizada del comercio queda pendiente. Una compra heredada sin antecedente no cambia el costo actual al anularse. |
+
+### Verificación final de esta intervención
+
+- Node 24.15.0 y npm 11.12.1 en Windows. Pasaron los dos npm ci, lint, build
+  y npm audit de cliente y servidor. Ambos audit informaron cero vulnerabilidades.
+  El instalador nativo conserva el aviso de deprecación de prebuild-install.
+- npm --prefix server test pasó 19 pruebas y subpruebas. Se ensayaron tanto
+  esquemas nuevos como columnas de un esquema heredado, recuperación de WAL,
+  rollback de ventas y controles de claves foráneas. SQLite devolvió ok en
+  integrity_check y cero filas en foreign_key_check para las copias comprobadas.
+- En Edge headless, 1366 × 768 y 390 × 844, se verificaron login, navegación,
+  límites por rol, una venta y su reintento tras perder la respuesta de una
+  operación ya confirmada y recargar. El navegador reutilizó el UUID y
+  SQLite conservó una sola venta. Dashboard y Reportes mostraron 600.000,
+  550.000 y 530.000 guaraníes. La hoja Excel y las APIs se cotejaron en la suite.
+- PowerShell pasó con rclone simulado y SMTP bloqueado. Se verificaron
+  copia equivalente, remoto inaccesible y discrepancia. El corte de proceso
+  en restauración se simuló antes y después de instalar la candidata.
+- Se validó la propuesta de skill. Se revisaron el diff y las exclusiones
+  de Git. HEAD y la referencia local origin/main siguen en a554cf5, en main,
+  con el índice vacío y cambios sin preparar. El proceso nunca abrió los
+  archivos SQLite operativos. Sin publicación o despliegue.
+
+### Revisión independiente
+
+Dos revisores inspeccionaron recuperación y finanzas. Sus hallazgos dieron
+lugar a reautorizar el replay, fechar los cobros por su movimiento, recalcular
+la deuda desde el saldo, bloquear el acceso externo durante el reemplazo,
+validar el esquema antes de migrar la candidata y rotar la época de sesión.
+También se corrigió el tratamiento de costos faltantes y del cierre legado
+con reparto mixto inválido. La segunda lectura detectó sobrecobros posibles
+en deuda heredada y pérdida de la clave al recargar. Se rechazó el reparto
+indeterminado y se persistió el intento en la pestaña, con prueba en navegador.
+
+### Plan de actualización y rollback aún por autorizar
+
+1. Confirmar régimen con quien gestiona el RUC, documento y timbrado autorizado.
+   Mantener el modo comercial si la autorización todavía no se confirmó. Revisar operaciones con IVA, descuentos y eventuales documentos de reversión.
+2. Coordinar ventana operativa. Cerrar la caja con la versión anterior, detener
+   la instancia y pausar la tarea de nube. Registrar el último cierre, el stock
+   y la deuda de control. Conservar versión de código, Node y lockfiles.
+3. Guardar un snapshot SQLite coherente y verificado en almacenamiento separado.
+   Guardar el conjunto original de la base y sus laterales y la configuración
+   en un lugar con acceso restringido. Ejecutar el diagnóstico solo sobre una
+   copia autorizada. Revisar marcadores de recuperación antes de tocar la instalación.
+4. Ensayar la instalación, migración, cierre, reapertura y restauración sobre
+   esa copia en un entorno aislado. Ejecutar integrity_check y foreign_key_check.
+   Aplicar binarios, dependencias y build en la ventana autorizada. Iniciar
+   una sola instancia, confirmar reingreso, contrato de caja y permisos
+   antes de la primera venta operativa.
+5. Si falla antes de admitir operaciones nuevas, detener el proceso nuevo y
+   volver a la versión anterior con la copia previa verificada. Preservar
+   ambos conjuntos y el diario. Restaurar archivos laterales solo junto con
+   su base original correspondiente. Verificar arranque, saldos y últimas operaciones.
+6. Si se registraron operaciones nuevas, congelar la escritura y conciliar
+   recibos, numeración, movimientos, credenciales, deuda y claves antes de
+   decidir qué reponer. No reintentar automáticamente contra una copia antigua.
+   Si queda recuperacion-activa, conservarla completa. Revisar las marcas
+   aplicando, original-preservado, reponiendo y confirmada. Un arranque
+   autorizado finaliza o revierte. Si falla, conservar el conjunto y usar
+   la copia previa verificada como ruta manual de emergencia.
+
+Fuentes fiscales consultadas. [Decreto 10797/2013](https://www.dnit.gov.py/documents/47797/47809/Decreto%2BN%C2%BA%2B10797_13.pdf/bf23a784-dcdb-e6cc-c892-2a0278f2bc2e?t=1681842356034) · [RG DNIT 21/2024](https://www.dnit.gov.py/documents/20123/394707/Res.%2BGeneral%2BDNIT%2BN%C2%B0%2B21_2024.pdf/ce60e169-e201-27e5-826a-9644eaa81cff?t=1736354628635) · [RG 32/2020 sobre RESIMPLE](https://www.dnit.gov.py/web/portal-institucional/w/resolucion-general-n-32-20)
+
+
+## Línea base de la auditoría original
+
+Auditoría del 28 de noviembre de 2026 sobre `main`, con base Git
+`a554cf5` y sin cambios preparados al inicio. El trabajo local previo
+incluía el cálculo de Dashboard y los documentos de Development Workflow.
+Durante la auditoría hubo ediciones concurrentes. Se verificó la versión
+integrada y se conservó la fórmula local del Dashboard.
+
+Se corrigieron validaciones de ventas, compras, stock y fiado, persistencia
+de costos históricos para nuevas ventas y consumos, autenticación y descargas,
+migraciones SQLite, exportaciones Excel, respaldos y errores de carga en la SPA.
+La migración 001 usa la inicialización común del esquema. La migración
+externa conserva un snapshot WAL comprobado antes de escribir. El script
+de nube crea el respaldo local primero y comprueba la copia remota antes
+de aplicar retención.
+
+## Verificación de la auditoría original
+
+- Windows con Node.js 24.15.0, npm 11.12.1 y SQLite 3.53.0. Instalación limpia con ambos lockfiles, lint sin diagnósticos y build de producción satisfactorio. `npm audit` del cliente y `npm audit --omit=dev` del servidor informaron cero alertas. La auditoría completa del servidor reportó dos moderadas en desarrollo por nodemon y su minimatch transitivo.
+- `npm --prefix server test` pasó 13 pruebas y subpruebas unitarias, HTTP y SQLite. Cubre aperturas simultáneas, compra y venta con pack, fiado, gastos anulados, stock, rollback, exportación leída como libro Excel, respaldos paralelos y migraciones repetidas. Se comprobó `integrity_check`, `foreign_key_check` y el índice de referencias de movimientos.
+- Edge headless verificó redirección al login, credenciales inválidas y válidas, búsqueda con acentos, una venta con stock cotejado en SQLite y protección de una ruta administrativa. Se probaron 1366 × 768 y 390 × 844. La consola de esa ejecución no registró excepciones de JavaScript ni llamadas de error de la aplicación. También se comprobó por HTTP la restauración de una copia válida y la existencia del respaldo previo.
+- El script PowerShell se ejecutó con rclone simulado. Salida 1 con remoto caído y respaldo local existente, salida 4 con copia distinta y salida 0 con copias que coincidían. Drive, SMTP real y la tarea programada del Local quedaron fuera de la ejecución.
+- Los comandos de prueba usaron un directorio temporal, SQLite sintético, puerto loopback efímero y correo bloqueado o sin configuración. El build se generó en la carpeta ignorada del checkout de trabajo y se sirvió desde copias temporales.
+
+## Pendientes de la auditoría original
+
+1. **Resultado diario.** El Dashboard local y el resultado de gráficas usan ventas menos gastos y consumo. Caja muestra ganancia bruta con costo histórico y el reporte de ventas usa ventas menos costo. Con ventas por Gs. 1.000.000, costo por Gs. 400.000, gastos por Gs. 50.000 y consumo por Gs. 20.000, los indicadores pueden mostrar Gs. 930.000, Gs. 600.000 o Gs. 530.000 según la definición. Acordar nombres y fórmulas antes de unificarlos. [Dashboard](client/src/pages/dashboard/Dashboard.jsx), [reportes](server/controllers/reportes.controller.js), [caja](server/controllers/caja.controller.js)
+2. **Permisos.** Menú y rutas de reportes y gastos siguen divergentes. Definir si el cajero necesita estadísticas del Dashboard, listados, exportación y alta o anulación de gastos por separado. [Rutas](server/routes), [menú](client/src/components/Layout.jsx)
+3. **Cobro de fiado y cierre.** El cobro actual registra fecha y cancela la deuda. El cierre sigue sumando el efectivo de la venta original. El contrato de cobro no registra el medio ni la caja receptora. Decidir si el cobro se hace siempre en efectivo y si requiere caja abierta. Definir cómo representar anulaciones posteriores al cierre y cómo evitar contar el mismo segundo en dos cajas.
+4. **Facturación.** El sistema guarda las fechas del timbrado. Definir qué ocurre con ventas sin configuración, con timbrado vencido y con reinicio del correlativo. El cálculo fiscal de descuentos y el redondeo de líneas fraccionarias requieren una regla acordada.
+5. **Recuperación.** El procedimiento en el equipo del local requiere coordinación y autorización. La guía indica preservar WAL y SHM con la base original. La restauración por API pasó el caso válido aislado. Falta ensayar la estrategia ante un fallo de almacenamiento durante el reemplazo.
+6. **Pendientes técnicos.** Verificar idempotencia de reintentos de creación de venta, colisiones históricas de códigos entre presentaciones y producto base, valoración de consumos anteriores a la captura del costo histórico y exactitud de históricos importados sin cantidades base. El guard rechazó un segundo arranque secuencial en la copia sintética. Su adquisición por PID usa una comprobación y una escritura separadas. Queda pendiente el escenario simultáneo.
+7. **Integraciones del local.** Queda pendiente una verificación autorizada de Node, instalación, lanzador interactivo, tarea de Windows, Drive y SMTP del equipo operativo.
+
+Siguiente acción. Acordar la definición del resultado diario y el contrato de cobro de fiado para caja. Después agregar escenarios de aceptación para esas reglas y preparar una actualización autorizada con respaldo previo. [Aprendizajes](LEARNING.md)
+
+
+## Registro de cobertura
+
+La línea base incluyó Git, manifiestos y lockfiles, npm test sin suite,
+lint con 30 errores y 7 advertencias, build válido, arranque aislado, API
+y SQLite en WAL. La migración 001 falló por columna duplicada. La segunda
+pasada cruzó operaciones, contrastó reportes con importes calculados
+a mano y revisó permisos, configuración y scripts. La tercera revisó el
+diff integrado, ejecutó las regresiones y repitió arranque, lint, build,
+integridad y respaldo.
+
+| Módulo | Inspección y ejecución comprobada | Límite |
+| --- | --- | --- |
+| Usuarios, sesiones y rutas | Rutas, JWT, bcrypt, login, expiración, rol vigente, desactivación, 401 y 403 y entrada por URL | Matriz de gastos y reportes |
+| Productos, categorías y presentaciones | CRUD, SKU, código duplicado, precio de pack, stock mínimo cero, entradas inválidas, búsqueda y unidades base | Conciliación heredada y carga con volumen real |
+| Compras y proveedores | Alta con varias líneas, stock, costo base, historial y anulación con stock insuficiente | Costo vigente al anular compras con cambios posteriores |
+| Ventas, factura y fiado | IVA 10 %, 5 % y exento, cantidades fraccionarias, vuelto, límite fiscal, rollback, deuda, cobro y reversión | Política de emisión e idempotencia HTTP |
+| Caja, gastos y consumo | Aperturas simultáneas, cierre repetido, efectivo original, gastos anulados y costo congelado de consumo | Fiado en caja y anulaciones después del cierre |
+| Dashboard, reportes y Excel | Indicadores, filtros, rangos de día y exportación leída como libro y contrastada con la API | Homologación de fórmulas y revisión visual de todas las pantallas |
+| SQLite y migración | Inicialización nueva e histórica, idempotencia, WAL, integridad, claves foráneas y plan de movimientos | Datos reales y rendimiento a escala |
+| Respaldos y Windows | Snapshots WAL, respaldos paralelos, fallo de destino, origen inválido, restauración sintética, PowerShell simulado y sonda de arranque | Lanzador interactivo, Task Scheduler, Drive y SMTP reales, y fallo durante reemplazo |
+| SPA y compilación | Lint, build, ruta profunda, caché, venta en Edge y ruta administrativa en móvil | Matriz de navegadores, resoluciones y accesibilidad |
+
+## Hallazgos
+
+El conteo agrupa defectos de la misma causa. P0 0, P1 13, P2 11 y P3 1.
+Estados finales de los 25 grupos. Verificado 17, pendiente de decisión 7 y confirmado con ejecución pendiente 1.
+
+| ID | Severidad | Evidencia y reproducción | Causa, corrección y estado |
+| --- | --- | --- | --- |
+| A01 | P1 | Cambiar el rol, desactivar un usuario con sesión vigente o iniciar sin secreto privado. | Se usaban secreto por defecto y rol del JWT. Ahora se exige secreto y se valida al usuario activo. Las descargas usan el encabezado de sesión. **Verificado**. [Auth](server/middlewares/auth.middleware.js) |
+| A02 | P1 | Superar stock con líneas repetidas y forzar fallo al insertar movimiento. | Validación por línea contra el mismo saldo. Descuento acumulado y atómico. Stock, detalle y correlativo intactos ante error. **Verificado**. [Ventas](server/controllers/ventas.controller.js), [stock](server/utils/stock.js) |
+| A03 | P1 | Registrar una mixta sin cliente o con reparto diferente del total. | Faltaban invariantes de pago. Se validan cliente, reparto, precio de catálogo e identidad de sesión. **Verificado**. [Ventas](server/controllers/ventas.controller.js) |
+| A04 | P1 | Cobrar una mixta y comparar deuda, monto pagado y listado de pendientes. | Cálculos divergentes. Cobro y listados comparten saldo y se actualiza el monto pagado. Cobro repetido rechazado. **Verificado**. [Fiado](server/utils/fiado.js) |
+| A05 | P1 | Comprar y vender packs, editar el factor y anular. | Costo de pack en el campo base y reversión con el factor actual. Se convierte el costo, se conserva cantidad base nueva y se compensa con movimientos originales. **Verificado**. [Compras](server/controllers/compras.controller.js), [esquema](server/db.js) |
+| A06 | P1 | Dejar una escritura pendiente de checkpoint en WAL y ejecutar migración externa. | Copiar el archivo principal omitía páginas confirmadas. El snapshot comprobado incluye la fila y la migración usa rollback SQL. **Verificado**. [Migración](scripts/migrar-produccion.js) |
+| A07 | P2 | Pedir dos copias en paralelo, impedir crear el destino y elegir un archivo inválido. | Colisión de nombre y publicación directa del destino. Nombres únicos, archivo temporal y validación de origen. Restauración de copia válida comprobada. **Verificado**. [Respaldos](server/services/backup.service.js) |
+| A08 | P2 | Ejecutar 001 sobre esquema nuevo y simulado anterior. | ALTER duplicado. Inicialización idempotente y transaccional. Se recuperaron columnas e índices. **Verificado**. [Migración](server/migrations/001_mejoras.js) |
+| A09 | P2 | Leer Excel de inventario y aplicar filtro de producto a venta con costo y descuento conocidos. | Dimensión incorrecta en hoja de inventario y filtros divergentes. Libro y JSON coinciden en las comprobaciones. **Verificado**. [Reportes](server/controllers/reportes.controller.js) |
+| A10 | P2 | Cambiar el precio de un producto después de consumirlo. | Se leía el costo vigente. Se conserva el costo al retirar y se consulta el día de Asunción. El gráfico mantuvo Gs. 125. **Verificado**. [Consumo](server/controllers/consumo.controller.js), [gráficas](server/controllers/reportes.controller.js) |
+| A11 | P2 | Usar el código de un pack en otro producto o presentación, y consultar el pack. | Unicidad parcial y columnas homónimas. Validación transaccional y precio correcto en búsqueda. **Verificado**. [Catálogo](server/controllers/productos.controller.js) |
+| A12 | P2 | Ejecutar lint y navegar la SPA compilada. | Estados derivados en efectos y peticiones obsoletas o sin feedback. Lint limpio y venta verificada desde Edge. **Verificado**. [Cliente](client/src) |
+| A13 | P2 | Auditar dependencias y abrir las exportaciones con SheetJS actualizado. | Dependencias señaladas en lockfiles. Se actualizó SheetJS a 0.20.3 del proveedor y las dependencias alcanzadas. Cero alertas en cliente y producción de servidor. **Verificado**. [Lockfile](server/package-lock.json), [SheetJS](https://docs.sheetjs.com/docs/getting-started/installation/frameworks/) |
+| A14 | P2 | Guardar fecha civil inexistente o emitir correlativo de ocho dígitos. | Faltaban controles de fechas y rango del correlativo. Se probó el rechazo y la factura límite de siete dígitos. **Verificado**. [Configuración](server/controllers/configuracion.controller.js) |
+| A15 | P3 | Ejecutar npm test y contrastar README con scripts y dependencias. | Placeholder y requisito desactualizado. Suite real y guía corregida. **Verificado**. [README](README.md), [pruebas](server/test) |
+| A16 | P1 | Comparar Gs. 1.000.000 de ventas, 400.000 de costo, 50.000 de gastos y 20.000 de consumo. | Distintas medidas entre Dashboard, gráfica y caja. Acordar nombre y fórmula para cada indicador. **Pendiente de decisión**. [Dashboard](client/src/pages/dashboard/Dashboard.jsx) |
+| A17 | P1 | Comparar menú de cajero con GET de gastos y reportes. | El menú restringe y la API exige sesión. Decidir lectura, exportación, alta y anulación por separado. **Pendiente de decisión**. [Menú](client/src/components/Layout.jsx), [rutas](server/routes) |
+| A18 | P1 | Cobrar una deuda y cotejar cierre, o anular después de cerrar. | El cobro carece de medio y sesión receptora. El detalle histórico se consulta por fecha. Decidir reglas de caja y ajustes posteriores. **Pendiente de decisión**. [Caja](server/controllers/caja.controller.js) |
+| A19 | P1 | Comparar los campos del timbrado con las condiciones para emitir. | Se validan fechas formales. Renovación, vencimiento, emisión sin configuración y fiscalidad del descuento requieren aceptación del comercio. **Pendiente de decisión**. [Ventas](server/controllers/ventas.controller.js) |
+| A20 | P1 | Revisar reintentos HTTP independientes tras aceptar una venta. | Protección de interfaz sin identificador idempotente de servidor. Definir clave, caducidad y respuesta. **Pendiente de decisión**. [Nueva Venta](client/src/pages/ventas/NuevaVenta.jsx) |
+| A21 | P1 | Inspeccionar el reemplazo de la base después de validar origen y guardar copia previa. | Existe riesgo de fallo físico en el reemplazo. Guía conserva el conjunto original. El nuevo procedimiento operativo requiere autorización y prueba. **Pendiente de decisión**. [Servicio](server/services/backup.service.js), [guía](respaldos/nube/LEEME.md) |
+| A22 | P1 | Inspeccionar la separación entre comprobar el lock y escribirlo. | Exclusión secuencial comprobada. Queda la adquisición simultánea y recuperación de lock abandonado. **Confirmado** por inspección. [Guard](server/utils/instancia.unica.js) |
+| A23 | P2 | Revisar consumos anteriores y ventas importadas sin cantidad base o movimiento. | Datos insuficientes para reconstruir con certeza parte del historial. Acordar conciliación y costo vigente al anular compras. **Pendiente de decisión**. [Esquema](server/db.js) |
+| A24 | P2 | Auditar dependencias de desarrollo del servidor. | Nodemon arrastraba minimatch vulnerable y la corrección automática proponía bajar de versión. Se usa el modo watch nativo de Node. El watcher reinició ante un cambio de un módulo importado y npm audit reportó cero vulnerabilidades. **Verificado**. [Lockfile](server/package-lock.json) |
+| A25 | P2 | Simular remoto disponible, remoto inaccesible y una copia discrepante. | El flujo anterior comprobaba el remoto antes de generar snapshot y continuaba con verificación fallida. PowerShell devolvió 0, 1 y 4 y conservó las copias locales. **Verificado**. [PowerShell](respaldos/nube/respaldar-nube.ps1) |
+
+El índice Git quedó vacío. Los cambios abarcan controladores, middleware,
+utilidades, esquema, migraciones, respaldos, scripts de Windows, SPA,
+suites Node y lockfiles. README, AGENTS, HANDOFF, LEARNING y la guía de
+respaldos resumen los cambios operativos. Bases, archivos laterales,
+configuración local, builds y archivos temporales siguen fuera de Git.
