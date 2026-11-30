@@ -1,9 +1,9 @@
+import { formatGs as gs } from '../../utils/moneda'
 import { useEffect, useState } from 'react'
 import api from '../../api/axios'
 import useOperacion from '../../api/useOperacion'
 import Modal from '../../components/Modal'
 
-const gs = n => 'Gs. ' + Number(n).toLocaleString('es-PY')
 const campo = 'mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2'
 
 function DetalleFiado({ ruta, fila }) {

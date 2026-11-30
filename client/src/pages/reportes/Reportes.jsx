@@ -1,10 +1,10 @@
+import { formatGs } from '../../utils/moneda'
 import { completas, contenido, stockCompartido } from '../../utils/presentaciones'
 import IndicadoresFinancieros from '../../components/IndicadoresFinancieros'
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import api, { descargarArchivo } from '../../api/axios'
 import { puntuarProducto } from '../../utils/buscar'
 
-const formatGs = n => `Gs. ${Number(n || 0).toLocaleString('es-PY')}`
 const hoyAsuncion = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Asuncion' })
 const fechaCivil = d => d.toISOString().slice(0, 10)
 

@@ -319,7 +319,7 @@ test('Edge: reposición, asociación de factura física y cobro de fiado en móv
     assert.equal((await api('/clientes/' + cliente.id)).deuda_total, 0)
 
     const articulo = await api('/productos', { method: 'POST', status: 201,
-      body: { nombre: 'Artículo para escanear', precio_venta: 1000, stock: 8 } })
+      body: { nombre: 'Artículo para escanear', precio_venta: 1000, precio_compra: 200, stock: 8 } })
     const cajaEscaneable = await api(`/productos/${articulo.id}/presentaciones`, {
       method: 'POST', status: 201, body: { nombre: 'Caja de tres', unidades_por_paquete: 3, precio_venta: 2700 }
     })
@@ -384,10 +384,12 @@ test('Edge: reposición, asociación de factura física y cobro de fiado en móv
     await pagina('Emulation.setDeviceMetricsOverride', { width: 1366, height: 768, deviceScaleFactor: 1, mobile: false })
     await navegar('/')
     await ver('Resultado de hoy')
-    await ver('Estimación visual')
-    await ver('Consumo estimado')
+    await ver('Tras gastos y consumo')
+    assert.equal(await evaluar("document.body.innerText.includes('Período incompleto')"), false)
+    assert.equal(await evaluar("Array.from(document.querySelectorAll('p')).find(x=>x.textContent==='Consumo propio').nextElementSibling.textContent"), 'Gs. 300')
+    assert.match(await evaluar("Array.from(document.querySelectorAll('p')).find(x=>x.textContent==='Tras gastos y consumo').nextElementSibling.textContent"), /^Gs\. \d{1,3}\.\d{3}$/)
+    await evaluar("Array.from(document.querySelectorAll('summary')).find(x=>x.textContent==='Ver detalles').click()")
     await ver('Período incompleto')
-    await evaluar("Array.from(document.querySelectorAll('summary')).find(x=>x.textContent.includes('Período incompleto')).click()")
     await ver('Consumos con costo indeterminado')
     if (process.env.ADAI_CAPTURA_DASHBOARD) {
       const captura = await pagina('Page.captureScreenshot', { format: 'png' })

@@ -1,3 +1,4 @@
+import { formatGs } from '../../utils/moneda'
 import ReposicionVenta from './ReposicionVenta'
 import AsignarCodigoVenta from './AsignarCodigoVenta'
 import { contenido, completas, stockCompartido, faltaStock } from '../../utils/presentaciones'
@@ -9,7 +10,6 @@ import { useAuth } from '../../context/AuthContext'
 import { buscarProductos, buscarTexto } from '../../utils/buscar'
 import { numeroDecimal } from '../../utils/validar'
 
-const formatGs = n => `Gs. ${Number(n).toLocaleString('es-PY')}`
 
 // Máximo de productos en el desplegable de resultados. Antes era 6, y con
 // palabras como "leche" había productos que directamente nunca aparecían.

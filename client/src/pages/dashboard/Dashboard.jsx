@@ -1,3 +1,4 @@
+import { formatGs } from '../../utils/moneda'
 import { useAuth } from '../../context/AuthContext'
 import { useState, useEffect, lazy, Suspense } from 'react'
 import { Link } from 'react-router-dom'
@@ -6,7 +7,6 @@ import api from '../../api/axios'
 // recharts pesa ~430 kB, se carga aparte para no frenar el arranque
 const Graficas = lazy(() => import('./Graficas'))
 
-const formatGs    = n => `Gs. ${Number(n || 0).toLocaleString('es-PY')}`
 const montoVisible = n => n == null ? '—' : formatGs(n)
 const colorResultado = n => n == null ? 'text-gray-800' : n >= 0 ? 'text-emerald-600' : 'text-red-600'
 const formatFecha = f => new Date(f).toLocaleString('es-PY', { dateStyle: 'short', timeStyle: 'short' })
@@ -67,18 +67,20 @@ const StatPagos = ({ lineas, total }) => (
 const rubro = (clave, etiqueta, monto, clase) => ({ clave, etiqueta, monto, clase })
 const deducir = monto => monto == null ? null : -monto
 
-const DetallesPeriodo = ({ datos }) => {
+const DetallesPeriodo = ({ datos, visual }) => {
   const incompleto = datos.lineas_costo_indeterminado > 0 || datos.consumos_costo_indeterminado > 0 ||
     datos.cobros_incompletos || datos.deudas_indeterminadas > 0
   return <details className="text-xs text-gray-600">
-    <summary className={`cursor-pointer ${incompleto ? 'text-amber-800' : ''}`}>
-      {incompleto ? 'Período incompleto' : 'Período completo'} · Ver detalles
-    </summary>
+    <summary className="cursor-pointer">Ver detalles</summary>
     <div className="mt-2 space-y-1">
+      <p>{incompleto ? 'Período incompleto' : 'Período completo'}.</p>
       <p>Ganancia bruta: {montoVisible(datos.ganancia_bruta_simplificada)} · Resultado operativo: {montoVisible(datos.resultado_operativo_simplificado)}</p>
       <p>Resultado final = ventas netas menos costo histórico vendido, gastos y consumo propio. Importes con IVA incluido.</p>
+      {['costo_mercaderia', 'costo_consumo_propio', 'resultado_despues_consumo'].some(campo =>
+        datos[campo] == null && visual?.[campo] != null) &&
+        <p>Los importes visuales combinan costos registrados con estimaciones al costo vigente del catálogo, usando cantidades verificables. Los cierres y reportes oficiales conservan sus importes originales.</p>}
       {datos.lineas_costo_indeterminado > 0 && <p>Líneas de venta con costo indeterminado: {datos.lineas_costo_indeterminado}.</p>}
-      {datos.consumos_costo_indeterminado > 0 && <p>Consumos con costo indeterminado: {datos.consumos_costo_indeterminado}. Si hay una estimación visible, usa el costo vigente del catálogo para las cantidades registradas sin costo histórico.</p>}
+      {datos.consumos_costo_indeterminado > 0 && <p>Consumos con costo indeterminado: {datos.consumos_costo_indeterminado}.</p>}
       {datos.deudas_indeterminadas > 0 && <p>Algunas deudas históricas requieren conciliación.</p>}
       {datos.cobros_incompletos && <p>Los cobros por medio incluyen los movimientos comprobables.</p>}
     </div>
@@ -89,6 +91,7 @@ const Dashboard = () => {
   const { usuario } = useAuth()
   const esAdmin = usuario?.permisos?.includes('*') ?? usuario?.rol === 'admin'
   const [resumen, setResumen] = useState(null)
+  const [visualHoy, setVisualHoy] = useState(null)
   const [ventas, setVentas]           = useState([])
   const [lowStock, setLowStock]       = useState([])
   const [cajaActiva, setCajaActiva]   = useState(null)
@@ -118,6 +121,7 @@ const Dashboard = () => {
       setLowStock(stockRes.data)
       setCajaActiva(cajaRes.data)
       setResumen(resumenRes.data.resumen)
+      setVisualHoy(resumenRes.data.visual)
     }
     cargar()
       .catch(() => setErrorCarga('No se pudieron cargar los datos del día'))
@@ -148,11 +152,8 @@ const Dashboard = () => {
   const pagos = Object.entries(resumen?.cobros_por_medio ?? {}).map(([medio, monto]) => ({
     clave: medio, etiqueta: medio, monto, clase: `${coloresPago[medio] ?? 'text-purple-600'} capitalize`
   }))
-  const resultadoHoy = resumen?.resultado_despues_consumo
-  const diasConsumo = graf?.consumo_por_dia ?? []
-  const estimacionConsumo = graf?.resumen.costo_consumo_propio == null && diasConsumo.length &&
-    diasConsumo.every(d => d.monto != null || d.estimacion_visual != null)
-    ? diasConsumo.reduce((suma, d) => suma + (d.monto ?? d.estimacion_visual), 0) : null
+  const resultadoHoy = visualHoy?.resultado_despues_consumo
+  const resultadoPeriodo = graf?.visual.resultado_despues_consumo
 
   // Ventas y gastos por día, juntos para poder comparar
   //
@@ -181,8 +182,7 @@ const Dashboard = () => {
         fecha: dia,
         ventas: ventas.get(dia) || 0,
         gastos: gastos.get(dia) || 0,
-        consumo: consumo.has(dia) ? consumo.get(dia).monto : 0,
-        consumoEstimado: consumo.get(dia)?.estimacion_visual ?? null
+        consumo: consumo.has(dia) ? consumo.get(dia).monto ?? consumo.get(dia).estimacion_visual : 0
       })
       // Mediodía en UTC para que el cambio de día no se corra por la zona
       const f = new Date(`${dia}T12:00:00Z`)
@@ -263,12 +263,12 @@ const Dashboard = () => {
         {esAdmin && resumen && <StatDesglose titulo="Resultado de hoy" total={resultadoHoy}
           totalClase={colorResultado(resultadoHoy)} vacio="Sin movimientos hoy" lineas={[
             rubro('ventas', 'Ventas', resumen.ventas_netas, 'text-emerald-600'),
-            rubro('costos', '(-) Costos', deducir(resumen.costo_mercaderia), 'text-red-600'),
+            rubro('costos', '(-) Costos', deducir(visualHoy?.costo_mercaderia), 'text-red-600'),
             rubro('gastos', '(-) Gastos', deducir(resumen.gastos_operativos), 'text-red-600'),
-            rubro('consumo', '(-) Consumo propio', deducir(resumen.costo_consumo_propio), 'text-red-600')
+            rubro('consumo', '(-) Consumo propio', deducir(visualHoy?.costo_consumo_propio), 'text-red-600')
           ]} />}
       </div>
-      {esAdmin && resumen && <DetallesPeriodo datos={resumen} />}
+      {esAdmin && resumen && <DetallesPeriodo datos={resumen} visual={visualHoy} />}
       {esAdmin && <>
       {/* Gráficas */}
       <div className="flex items-center justify-between flex-wrap gap-3">
@@ -308,15 +308,14 @@ const Dashboard = () => {
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             <Stat label="Ventas del período" valor={formatGs(graf.resumen.ventas_netas)}
               sub={`${graf.resumen.cantidad_ventas} ventas`} color="text-emerald-600" />
-            <Stat label="Consumo propio" valor={montoVisible(graf.resumen.costo_consumo_propio)}
-              sub={estimacionConsumo != null ? `Estimación visual: ${formatGs(estimacionConsumo)}` :
-                graf.resumen.unidades_consumo > 0 ? `${graf.resumen.unidades_consumo} unidades registradas` : 'Sin consumo en el período'}
+            <Stat label="Consumo propio" valor={montoVisible(graf.visual.costo_consumo_propio)}
+              sub={graf.resumen.unidades_consumo > 0 ? `${graf.resumen.unidades_consumo} unidades registradas` : 'Sin consumo en el período'}
               color="text-purple-600" />
             <Stat label="Gastos operativos" valor={formatGs(graf.resumen.gastos_operativos)} sub="Del período" color="text-red-500" />
-            <Stat label="Tras gastos y consumo" valor={montoVisible(graf.resumen.resultado_despues_consumo)}
-              sub="Ventas − costos − gastos − consumo" color={colorResultado(graf.resumen.resultado_despues_consumo)} />
+            <Stat label="Tras gastos y consumo" valor={montoVisible(resultadoPeriodo)}
+              sub="Ventas − costos − gastos − consumo" color={colorResultado(resultadoPeriodo)} />
           </div>
-          <DetallesPeriodo datos={graf.resumen} />
+          <DetallesPeriodo datos={graf.resumen} visual={graf.visual} />
 
           <Suspense fallback={
             <div className="bg-white rounded-xl shadow-sm h-80 flex items-center justify-center">

@@ -1,4 +1,5 @@
-const { resumenFinanciero, costoHistorico, positivo } = require('../utils/finanzas')
+const { resumenFinanciero, costoHistorico } = require('../utils/finanzas')
+const { consumoVisualPorDia, totalesVisuales } = require('../utils/dashboard-visual')
 const { db } = require('../db')
 const { normalizarTexto } = require('../utils/texto')
 const XLSX = require('xlsx')
@@ -447,29 +448,13 @@ const graficas = (req, res) => {
     // ninguna venta, así que la pérdida real es lo que costó comprar esos
     // productos. Anular un consumo lo borra de la tabla, así que acá no hay
     // que filtrar por estado.
-    const costoValido = positivo('c.precio_compra_unitario')
-    const cantidadValida = positivo('c.cantidad')
-    const costoVisual = `CASE WHEN ${costoValido} THEN c.precio_compra_unitario
-      WHEN ${positivo('p.precio_compra')} THEN p.precio_compra END`
-    const consumoPorDia = db.prepare(`
-      SELECT
-        date(c.creado_en) AS dia,
-        SUM(c.cantidad) AS unidades,
-        CASE WHEN COUNT(*) FILTER (WHERE NOT (${costoValido} AND ${cantidadValida})) = 0
-          THEN SUM(c.cantidad * c.precio_compra_unitario) END AS monto,
-        CASE WHEN COUNT(*) FILTER (WHERE NOT (${costoValido} AND ${cantidadValida})) > 0
-          AND COUNT(*) FILTER (WHERE NOT (${cantidadValida}) OR (${costoVisual}) IS NULL) = 0
-          THEN SUM(c.cantidad * (${costoVisual})) END AS estimacion_visual
-      FROM consumo_propio c
-      LEFT JOIN productos p ON c.producto_id = p.id
-      WHERE c.creado_en >= ? AND c.creado_en < date(?, '+1 day')
-      GROUP BY dia
-    `).all(desde, hoy)
+    const consumoPorDia = consumoVisualPorDia(desde, hoy)
 
     const f = resumenFinanciero({ desde, hasta: hoy })
     res.json({
       periodo: conf.etiqueta,
       desde,
+      visual: totalesVisuales(f, desde, hoy, consumoPorDia),
       resumen: {
         ...f,
         monto_ventas: f.ventas_netas,

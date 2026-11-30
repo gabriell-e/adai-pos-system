@@ -1,3 +1,4 @@
+import { formatGs as moneda } from '../../utils/moneda'
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import api from '../../api/axios'
@@ -5,7 +6,6 @@ import useOperacion from '../../api/useOperacion'
 import Modal from '../../components/Modal'
 
 const campo = 'block w-full rounded-lg border border-gray-300 bg-white px-3 py-2'
-const moneda = valor => 'Gs. ' + Number(valor).toLocaleString('es-PY')
 const correlativo = numero => String(Number(numero)).padStart(7, '0')
 
 function AsociarComprobante({ venta, onAsociado, onCerrar }) {

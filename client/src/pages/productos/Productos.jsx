@@ -1,3 +1,4 @@
+import { formatGs } from '../../utils/moneda'
 import { completas, stockCompartido, unidadInventario } from '../../utils/presentaciones'
 import { useState, useEffect, useCallback } from 'react'
 import api from '../../api/axios'
@@ -5,7 +6,6 @@ import { useAuth } from '../../context/AuthContext'
 import { buscarProductos } from '../../utils/buscar'
 import { numeroDecimal } from '../../utils/validar'
 
-const formatGs = n => `Gs. ${Number(n).toLocaleString('es-PY')}`
 
 const Productos = () => {
   const { usuario } = useAuth()

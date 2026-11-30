@@ -1,3 +1,4 @@
+import { formatGs } from '../../utils/moneda'
 import { contenido, formatoCantidad, opcionPresentacion, stockCompartido } from '../../utils/presentaciones'
 import useOperacion from '../../api/useOperacion'
 import { useState, useEffect, useMemo } from 'react'
@@ -6,7 +7,6 @@ import { useAuth } from '../../context/AuthContext'
 import { buscarProductos } from '../../utils/buscar'
 import { numeroDecimal } from '../../utils/validar'
 
-const formatGs    = n => `Gs. ${Number(n).toLocaleString('es-PY')}`
 const formatFecha = f => new Date(f).toLocaleString('es-PY', { dateStyle: 'short', timeStyle: 'short' })
 
 // Selector de producto con buscador. Antes era un <select> con todos los

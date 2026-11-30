@@ -1,9 +1,9 @@
+import { formatGs } from '../../utils/moneda'
 import CobrarFiado from '../../components/CobrarFiado'
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { Link } from 'react-router-dom'
 import api from '../../api/axios'
 
-const formatGs    = n  => `Gs. ${Number(n).toLocaleString('es-PY')}`
 const formatFecha = f  => new Date(f).toLocaleString('es-PY', { dateStyle: 'short', timeStyle: 'short' })
 
 const TIPOS_PAGO = ['todos', 'efectivo', 'transferencia', 'qr', 'debito', 'mixto', 'fiado']

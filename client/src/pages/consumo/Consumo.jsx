@@ -1,10 +1,10 @@
+import { formatGs } from '../../utils/moneda'
 import { useState, useEffect, useRef } from 'react'
 import api from '../../api/axios'
 import { useAuth } from '../../context/AuthContext'
 import { buscarProductos } from '../../utils/buscar'
 import { numeroDecimal } from '../../utils/validar'
 
-const formatGs = n => `Gs. ${Number(n || 0).toLocaleString('es-PY')}`
 
 const Stat = ({ label, valor, color = 'text-gray-800' }) => (
   <div className="bg-white rounded-xl shadow-sm p-4">

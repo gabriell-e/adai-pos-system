@@ -1,5 +1,17 @@
 # Adai POS System — HANDOFF
 
+## Candidata definitiva: Dashboard y guaraníes
+
+- El Dashboard conserva las tarjetas y gráficas. Usa primero los costos
+  registrados y completa importes visuales con el costo vigente del catálogo
+  solo si es positivo y hay cantidades verificables para todas las filas
+  del importe. La cobertura y el método se consultan en Ver detalles.
+- Se cierra la investigación de recuperación histórica. El respaldo carece
+  de evidencia suficiente para reponer los costos faltantes. La estimación
+  visual no se guarda ni cambia los reportes oficiales o cierres.
+- La interfaz usa un único formato de guaraníes, con punto de miles y cero
+  decimales. Se conserva la precisión de los datos y los cálculos.
+
 ## Ajustes de UX y entorno local de prueba
 
 - Cobro de fiados permite desplegar los productos de cada venta pendiente

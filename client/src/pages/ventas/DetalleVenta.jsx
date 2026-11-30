@@ -1,3 +1,4 @@
+import { formatGs } from '../../utils/moneda'
 import ComprobantePreimpreso from './ComprobantePreimpreso'
 import { formatoCantidad } from '../../utils/presentaciones'
 import CobrarFiado from '../../components/CobrarFiado'
@@ -7,7 +8,6 @@ import { useParams, useNavigate, Link } from 'react-router-dom'
 import api from '../../api/axios'
 import { useAuth } from '../../context/AuthContext'
 
-const formatGs = n => `Gs. ${Number(n).toLocaleString('es-PY')}`
 
 const DetalleVenta = () => {
   const operar = useOperacion()

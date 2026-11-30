@@ -1,3 +1,4 @@
+import { formatGs } from '../utils/moneda'
 import { useState, useEffect } from 'react'
 import api, { descargarArchivo } from '../api/axios'
 import ConfigEmail from './RespaldosConfig'
@@ -87,7 +88,7 @@ const Respaldos = () => {
       } else {
         const lineas = [
           `   Ventas:  ${info.ventas}`,
-          `   Monto:   Gs. ${Number(info.monto_ventas || 0).toLocaleString('es-PY')}`,
+          `   Monto:   ${formatGs(info.monto_ventas || 0)}`,
           `   Última venta: ${info.ultima_venta || 'sin fecha'}`
         ].join('\n')
 

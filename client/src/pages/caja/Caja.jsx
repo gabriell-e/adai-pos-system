@@ -1,3 +1,4 @@
+import { formatGs } from '../../utils/moneda'
 import useOperacion from '../../api/useOperacion'
 import IndicadoresFinancieros from '../../components/IndicadoresFinancieros'
 import { useState, useEffect } from 'react'
@@ -5,7 +6,6 @@ import api from '../../api/axios'
 import { useAuth } from '../../context/AuthContext'
 import { numeroDecimal } from '../../utils/validar'
 
-const formatGs    = n => n == null ? '—' : `Gs. ${Number(n).toLocaleString('es-PY')}`
 const formatFecha = f => new Date(f).toLocaleString('es-PY', { dateStyle: 'short', timeStyle: 'short' })
 
 const Caja = () => {
@@ -47,7 +47,7 @@ const Caja = () => {
     setError('')
     if (!montoInicial && montoInicial !== 0)
       return setError('Ingresá el monto inicial')
-    if (!confirm(`¿Abrir caja con Gs. ${Number(montoInicial).toLocaleString('es-PY')} como monto inicial?`))
+    if (!confirm(`¿Abrir caja con ${formatGs(montoInicial)} como monto inicial?`))
       return
     try {
       await api.post('/caja/abrir', {
@@ -65,7 +65,7 @@ const Caja = () => {
     setError('')
     if (!montoFinal && montoFinal !== 0)
       return setError('Ingresá el monto final contado')
-    if (!confirm(`¿Cerrar caja con Gs. ${Number(montoFinal).toLocaleString('es-PY')} como monto final? Esta acción no se puede deshacer.`))
+    if (!confirm(`¿Cerrar caja con ${formatGs(montoFinal)} como monto final? Esta acción no se puede deshacer.`))
       return
     try {
       const { data } = await api.patch(`/caja/${cajaActiva.id}/cerrar`, {

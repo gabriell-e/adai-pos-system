@@ -1,10 +1,10 @@
+import { formatGs } from '../../utils/moneda'
 import useOperacion from '../../api/useOperacion'
 import { useState, useEffect, useCallback } from 'react'
 import api from '../../api/axios'
 import { useAuth } from '../../context/AuthContext'
 import { numeroDecimal } from '../../utils/validar'
 
-const formatGs    = n => `Gs. ${Number(n || 0).toLocaleString('es-PY')}`
 const formatFecha = f => new Date(f).toLocaleString('es-PY', { dateStyle: 'short', timeStyle: 'short' })
 
 const ICONOS = {

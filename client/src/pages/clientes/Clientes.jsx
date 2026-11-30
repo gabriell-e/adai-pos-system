@@ -1,3 +1,4 @@
+import { formatGs } from '../../utils/moneda'
 import CobroCliente from './CobroCliente'
 import { useState, useEffect, useRef } from 'react'
 import api from '../../api/axios'
@@ -116,7 +117,6 @@ const Clientes = () => {
     }
   }
 
-  const formatGs = n => `Gs. ${Number(n).toLocaleString('es-PY')}`
   // El nombre pesa más que el RUC o el teléfono: si se busca "4444444" tiene que
   // salir el cliente con ese RUC, pero si se busca "jose" ganan los que empiezan
   // con José, no el que lo tiene en el medio del nombre.

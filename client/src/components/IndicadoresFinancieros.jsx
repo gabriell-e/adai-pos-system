@@ -1,3 +1,4 @@
+import { formatGs } from '../utils/moneda'
 const indicadores = [
   ['ventas_netas', 'Ventas netas'],
   ['costo_mercaderia', 'Costo histórico vendido'],
@@ -14,7 +15,7 @@ export default function IndicadoresFinancieros({ datos }) {
       {indicadores.map(([campo, etiqueta]) => <div key={campo}>
         <dt className="text-xs text-gray-500">{etiqueta}</dt>
         <dd className="font-semibold text-gray-800">
-          {datos[campo] == null ? '—' : `Gs. ${Number(datos[campo]).toLocaleString('es-PY')}`}
+          {datos[campo] == null ? '—' : formatGs(datos[campo])}
         </dd>
       </div>)}
     </dl>

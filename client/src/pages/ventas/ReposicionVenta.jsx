@@ -1,12 +1,12 @@
+import { formatGs } from '../../utils/moneda'
 import { useEffect, useState } from 'react'
 import Modal from '../../components/Modal'
 import api from '../../api/axios'
 import useOperacion from '../../api/useOperacion'
 import { numeroDecimal } from '../../utils/validar'
-import { contenido, cantidadesFraccionarias, opcionPresentacion, stockCompartido, formatoCantidad } from '../../utils/presentaciones'
+import { contenido, cantidadesFraccionarias, opcionPresentacion, stockCompartido } from '../../utils/presentaciones'
 
 const campo = 'mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2'
-const formatoGs = new Intl.NumberFormat('es-PY', { maximumFractionDigits: 4 })
 
 export default function ReposicionVenta({ productos, seleccion, onCerrar, onRegistrada }) {
   const operar = useOperacion()
@@ -109,7 +109,7 @@ export default function ReposicionVenta({ productos, seleccion, onCerrar, onRegi
           </label>
           {errorProveedores && <p role="status" className="text-amber-700">{errorProveedores}</p>}
           {Number(costo) > 0 && valor > 0 && <p className="sm:col-span-2 text-gray-600">
-            Total Gs. {formatoGs.format(valor * Number(costo))} · Gs. {formatoCantidad(Number(costo) / contenido(presentacion))} por unidad de inventario
+            Total {formatGs(valor * Number(costo))} · {formatGs(Number(costo) / contenido(presentacion))} por unidad de inventario
           </p>}
         </div>}
         <label className="block">Observación {origen === 'existente' && '(opcional)'}
