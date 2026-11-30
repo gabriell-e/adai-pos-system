@@ -10,6 +10,10 @@ echo   Iniciando Adai POS System
 echo ================================
 echo.
 
+if exist "%~dp0server\recuperacion-actualizacion\activa.json" (
+    echo Actualizacion pendiente. Consulta el diario del actualizador.
+    exit /b 1
+)
 pushd "%~dp0server" || exit /b 1
 echo Iniciando servidor...
 start "" cmd /c "title Adai POS - Servidor && npm start"

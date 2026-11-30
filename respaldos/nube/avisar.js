@@ -34,6 +34,7 @@ const main = () => {
   let db, c, cfg
   try {
     if (fs.existsSync(path.join(SERVER, 'recuperacion-activa'))) throw new Error('Restauración pendiente')
+    if (fs.existsSync(path.join(SERVER, 'recuperacion-actualizacion', 'activa.json'))) throw new Error('Actualización pendiente')
     db = new Database(path.join(SERVER, 'adai.db'), { readonly: true, fileMustExist: true })
     c = db.prepare('SELECT * FROM configuracion_backup WHERE id = 1').get()
     cfg = db.prepare('SELECT razon_social FROM configuracion LIMIT 1').get()

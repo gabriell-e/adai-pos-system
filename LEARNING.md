@@ -179,3 +179,16 @@ de Development Workflow. Queda en este repositorio para revisión.
   atraviesa tasas distintas, conservar la incertidumbre hasta contrastar
   su distribución con el original. Las comprobaciones aritméticas y
   la validación de la situación tributaria requieren evidencias distintas.
+
+## La barrera de operaciones define cuándo es seguro revertir
+
+- Preparar y verificar un commit exacto, con sus dependencias y build
+  instalados en una copia. El respaldo final se hace bajo exclusión,
+  después de cerrar caja y detener la versión anterior. Un respaldo
+  usado para ensayar no sirve como origen de la migración definitiva.
+- Usar un diario para mantener la API cerrada durante el control de salud.
+  La apertura al tráfico marca el límite para la reversión automática.
+  Después, resguardar también los movimientos nuevos y conciliarlos.
+- Probar la pérdida del actualizador y las fases de recuperación on disk.
+  Para operaciones SQLite con WAL, mantener una copia coherente mediante
+  la API de respaldo y comprobar integridad antes de reemplazar archivos.

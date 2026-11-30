@@ -46,6 +46,7 @@ const main = async () => {
   const reserva = require(path.join(SERVER, 'utils', 'exclusion-mantenimiento'))(SERVER)
   try {
     if (fs.existsSync(path.join(SERVER, 'recuperacion-activa'))) throw new Error('Restauración pendiente')
+    if (fs.existsSync(path.join(SERVER, 'recuperacion-actualizacion', 'activa.json'))) throw new Error('Actualización pendiente')
     db = new Database(DB_PATH, { readonly: true, fileMustExist: true })
     await db.backup(destino)
   } catch (e) {

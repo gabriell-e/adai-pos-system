@@ -66,13 +66,13 @@ const verificar = (archivo, { actual = false } = {}) => {
   }
 }
 
-const recuperarPendiente = ruta => {
+const recuperarPendiente = (ruta, { actual = true } = {}) => {
   const carpeta = carpetaActiva(ruta)
   if (!existe(carpeta)) return
   const original = path.join(carpeta, 'original.db')
   const fase = nombre => existe(path.join(carpeta, nombre))
   if (fase('confirmada')) {
-    verificar(ruta, { actual: true })
+    verificar(ruta, { actual })
     return archivar(carpeta, 'confirmada')
   }
   if (existe(original)) {
@@ -90,7 +90,7 @@ const recuperarPendiente = ruta => {
   return archivar(carpeta, 'revertida')
 }
 
-const instalar = (ruta, paso = () => {}) => {
+const instalar = (ruta, paso = () => {}, { actual = true } = {}) => {
   const carpeta = carpetaActiva(ruta)
   const original = path.join(carpeta, 'original.db')
   const candidata = path.join(carpeta, 'candidata.db')
@@ -105,7 +105,7 @@ const instalar = (ruta, paso = () => {}) => {
   sincronizarDirectorio(path.dirname(ruta))
   sincronizarDirectorio(carpeta)
   paso('candidata-instalada')
-  verificar(ruta, { actual: true })
+  verificar(ruta, { actual })
   marcar(carpeta, 'confirmada')
   try { return archivar(carpeta, 'confirmada') } catch (err) {
     console.error('Restauración confirmada. El diario se archivará al reiniciar:', err.message)

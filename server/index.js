@@ -6,12 +6,30 @@ if (!secreto || ['tu_secreto_aqui', 'cambiar_por_clave_segura', 'adai_secret_dev
   process.exit(1)
 }
 
+const fs = require('node:fs')
+const path = require('node:path')
+const rutaActualizacion = path.join(__dirname, 'recuperacion-actualizacion', 'activa.json')
+const actualizar = fs.existsSync(rutaActualizacion) ? JSON.parse(fs.readFileSync(rutaActualizacion, 'utf8')) : null
+const tokenActualizacion = process.env.ADAI_ACTUALIZACION_TOKEN
+const pruebaActualizacion = actualizar && actualizar.token === tokenActualizacion && process.connected
+if ((actualizar || tokenActualizacion) && !pruebaActualizacion) {
+  console.error('Hay una actualizacion pendiente. Consultá el diario del actualizador.')
+  process.exit(1)
+}
+
+if (pruebaActualizacion) process.once('disconnect', () => {
+  if (fs.existsSync(rutaActualizacion)) process.exit(0)
+})
+
 // Tiene que ir antes de cualquier require que toque la base:
 // si ya hay otro servidor corriendo, se frena acá y no se daña nada.
 require('./utils/instancia.unica')()
+if (!pruebaActualizacion && fs.existsSync(rutaActualizacion)) {
+  console.error('Hay una actualizacion pendiente. Consultá el diario del actualizador.')
+  process.exit(1)
+}
 
 const express = require('express')
-const path    = require('path')
 const recuperacion = require('./utils/recuperacion')
 const rutaDb = path.join(__dirname, 'adai.db')
 if (require('node:fs').existsSync(recuperacion.carpetaActiva(rutaDb))) {
@@ -28,6 +46,11 @@ app.use(cors())
 app.use(express.json())
 const backupService = require('./services/backup.service')
 app.use('/api', (req, res, next) => {
+  if (fs.existsSync(rutaActualizacion)) {
+    if (pruebaActualizacion && req.method === 'GET' && req.path === '/ping' &&
+        req.get('X-ADAI-Verificacion') === actualizar.token) return res.json({ candidato: actualizar.candidato })
+    return res.status(503).json({ error: 'Actualización en curso' })
+  }
   if (backupService.enRestauracion()) return res.status(503).json({ error: 'Restauración en curso. Esperá el reinicio.' })
   next()
 })
@@ -90,9 +113,8 @@ app.use((req, res, next) => {
 })
 
 // Respaldos automáticos
-backupService.iniciarProgramacion()
 
-app.listen(PORT, () => {
+const alIniciar = () => {
   console.log(`🚀 Adai POS corriendo en http://localhost:${PORT}`)
   console.log(`🕐 Timezone: ${process.env.TZ}`)
 
@@ -108,12 +130,25 @@ app.listen(PORT, () => {
     console.log('')
   }
 
-  // Primer respaldo al arrancar, para que nunca exista un día sin red
-  backupService.crear({ automatico: true })
-    .then(r => {
-      const ret = backupService.aplicarRetencion()
-      console.log(`💾 Respaldo inicial creado: ${r.archivo} (${(r.tamano / 1024).toFixed(0)} KB)`)
-      if (ret.borrados) console.log(`🗑️  ${ret.borrados} respaldos antiguos eliminados`)
-    })
-    .catch(err => console.error('⚠️  No se pudo crear el respaldo inicial:', err.message))
-})
+  const iniciarRespaldos = () => {
+    backupService.iniciarProgramacion()
+    // Primer respaldo al arrancar, para que nunca exista un día sin red
+    backupService.crear({ automatico: true })
+      .then(r => {
+        const ret = backupService.aplicarRetencion()
+        console.log(`💾 Respaldo inicial creado: ${r.archivo} (${(r.tamano / 1024).toFixed(0)} KB)`)
+        if (ret.borrados) console.log(`🗑️  ${ret.borrados} respaldos antiguos eliminados`)
+      })
+      .catch(err => console.error('⚠️  No se pudo crear el respaldo inicial:', err.message))
+  }
+  if (pruebaActualizacion) {
+    const esperarConfirmacion = setInterval(() => {
+      if (fs.existsSync(rutaActualizacion)) return
+      clearInterval(esperarConfirmacion)
+      iniciarRespaldos()
+    }, 500)
+  } else iniciarRespaldos()
+}
+if (pruebaActualizacion && process.env.ADAI_ACTUALIZACION_BIND)
+  app.listen(PORT, process.env.ADAI_ACTUALIZACION_BIND, alIniciar)
+else app.listen(PORT, alIniciar)

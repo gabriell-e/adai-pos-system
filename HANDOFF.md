@@ -1,6 +1,107 @@
 # Adai POS System — HANDOFF
 
 
+## Consolidación, facturas físicas e históricos
+
+- `336c4e2` consolida la base verificada de integridad y usabilidad.
+  `01b9e32` amplía el diagnóstico histórico. `7d36520` incorpora el
+  registro de facturas físicas con pruebas de backend y navegador.
+- A19 tiene resuelto el flujo técnico de registro y consulta. Una venta
+  tiene su propio identificador. En su detalle, el administrador elige
+  el talonario, transcribe el número real y confirma haber cotejado el
+  papel. La numeración puede saltar por operaciones ajenas al POS. La
+  asociación conserva fecha del comprobante, fecha del registro, actor,
+  serie, autorización e importes. Al anular la venta mantiene el vínculo
+  original y marca el estado comercial por separado.
+- Antes de habilitar preimpresos, confirmar con el contador la
+  clasificación y alta del RUC, notificaciones de Marandu, grupos y
+  fechas aplicables de las RG DNIT 21/24 y 52/26, validez de timbrado,
+  establecimiento, punto, rango y procedimiento de corrección o baja.
+  La validez impresa por sí sola es insuficiente. El flujo pide
+  conciliar descuentos con varias tasas y fracciones ambiguas. El
+  contribuyente todavía debe confirmar esa operativa con el contador.
+  [Facturación y timbrado](https://www.dnit.gov.py/en/web/portal-institucional/facturacion-y-timbrado)
+  [Grupos DNIT 19 a 24](https://www.dnit.gov.py/web/e-kuatia/w/resoluci%C3%B3n-general-dnit-n%C2%B0-52/26-anexos-grupo-19-al-24-)
+- Las operaciones por servicios facturadas fuera del POS pueden causar
+  saltos en el papel. Para una futura función interna, evaluar un
+  registro de ingreso por servicio con naturaleza e importe explícitos,
+  sin entidad de inventario y con un comprobante asociado si corresponde.
+  Los ajustes de caja existentes acreditan un movimiento de efectivo.
+
+### Resultado agregado del respaldo autorizado
+
+| Conjunto | Afectación | Observación |
+| --- | ---: | --- |
+| Ventas con costo indeterminado | 314 de 11.262 (2,79 %) | 313 completadas y una anulada, de mayo a noviembre de 2026. |
+| Monto de ventas completadas afectadas | 2,96 % del monto total completado | El importe en guaraníes queda en el informe privado. |
+| Detalles de venta | 337 de 18.932 (1,78 %) | Ceros heredados sin evidencia suficiente para afirmar costo cero ni para asignar un costo. |
+| Consumo propio | 565 de 565 | Costo desconocido, de junio a noviembre de 2026. La columna faltaba en el esquema de origen. |
+| Cantidades base faltantes | 18.932 de venta y 1.450 de compra | 17.316 y 1.120 recuperables por cantidades directas. Los demás tienen movimiento inequívoco. |
+| Ventas sin vínculo de caja | 11.262 | Tienen detalle y movimiento. No hay un marcador que confirme importación. |
+| Productos activos sin costo base positivo | 7 de 741 | Verificar el costo de catálogo antes de usarlo para resultados nuevos. |
+
+El stock, las ventas registradas, los cobros y la deuda se conservan.
+La falta de costo afecta los indicadores de costo, ganancia y resultado
+después del consumo en los períodos implicados. Dashboard, Caja, Reportes
+y Excel conservan las advertencias correspondientes. Los cierres
+persistidos no se recalculan. Las cantidades reconstruibles se sustentan
+en datos originales, y el ensayo no reescribe registros históricos.
+
+El ensayo de la nueva migración sobre el duplicado del respaldo informó
+`compatible_con_condiciones`, cero diferencias inesperadas, SQLite
+íntegro y cero referencias inválidas. Confirmó un cierre de caja pendiente
+con la versión de origen. La copia de reversión coincidió con el origen.
+El informe se conserva en el directorio temporal privado del operador.
+
+### Actualización con candidata fija
+
+El actualizador PowerShell acepta Check, DryRun, Apply y Recover. En el
+ensayo real del esquema hubo 17 tablas antes y 23 después, con 24 cambios
+esperados. La candidata no debe entrar al local antes de cerrar la caja
+con la versión de origen y obtener un snapshot nuevo. La copia archivada
+en la raíz se utilizó como fuente de ensayo.
+
+Para autorizar Apply, validar el hash completo, mantener limpia la
+instalación, comprobar que el origen ya incorpore la barrera y detener
+el servidor anterior normalmente. Usar el respaldo final del actualizador
+y conservar la instalación anterior. Si se interrumpe con el diario
+activo, recuperar con el hash de origen y verificar la versión y saldos.
+Después de habilitar operaciones, una reversión requiere conservar y
+conciliar las operaciones nuevas.
+
+La primera adopción desde un origen sin barrera requiere una ventana
+manual y separada. Cerrá caja, detené la instancia anterior, mantené
+detenidos el lanzador y los trabajos de respaldo durante la ventana y
+tomá un respaldo SQLite final verificado. Contrastá ese respaldo con la
+candidata exacta. Instalá el código y build convenidos y validá el
+arranque y los saldos con acceso de operadores suspendido. Conservá
+el código, los artefactos y el respaldo previos hasta cerrar la ventana.
+[Comandos exactos y recuperación](docs/actualizacion-produccion.md)
+
+Check identifica si el origen ya tiene la barrera de actualización.
+DryRun y Apply conservan el informe de conciliación junto a la etapa,
+también cuando hay diferencias que impiden continuar. Los ensayos de
+actualización se ejecutan en repositorios y bases sintéticas aisladas.
+Se comprobaron Check, DryRun y Apply desde Windows PowerShell, con
+instalación desde lockfiles, respaldo final y verificación HTTP. Recover
+repuso la versión anterior en un corte antes de habilitar tráfico.
+
+### Verificación de la consolidación
+
+- Instalación reproducible en cliente y servidor con `npm ci`. Lint y
+  build correctos. Las dos ejecuciones de `npm audit` dieron 0 hallazgos.
+- La suite del servidor pasó 24 pruebas y subpruebas. Edge pasó el flujo
+  de reposición, cobro en móvil y factura física, incluyendo número con
+  salto, control de fecha y persistencia sin repetir caja ni stock.
+- Los escenarios del actualizador se ejecutaron en instalaciones y bases
+  sintéticas. Cubren copia inválida, espacio insuficiente simulado, hash
+  o candidata inválidos, dependencias y build fallidos, exclusión,
+  caja abierta, informe de migración incompatible, fallo de arranque,
+  fallo de salud, interrupción después del ping, rollback y preservación
+  de operaciones posteriores. [Pruebas](scripts/test-actualizacion.cjs)
+- La prueba real de migración usó un duplicado aislado. La copia de
+  rollback coincidió con la huella del respaldo original.
+
 ## Usabilidad y ensayo sobre respaldo del 29 de noviembre de 2026
 
 Antes del cambio, un producto ya tenía un solo stock. Las presentaciones

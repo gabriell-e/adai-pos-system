@@ -355,6 +355,39 @@ validada. El informe y las copias son privados. Revisá las diferencias
 y los bloqueos operativos antes de programar una actualización.
 Consultá el [plan de actualización y rollback](HANDOFF.md).
 
+## Actualizaciones controladas en Windows
+
+El actualizador recibe el hash completo de un commit disponible localmente.
+Prepará la candidata y revisá el resultado en una copia autorizada. Cerrá
+la caja desde la versión anterior y detenela normalmente antes del cambio.
+La instalación de origen debe incorporar la barrera del actualizador.
+
+```powershell
+.\scripts\actualizar-produccion.ps1 -Check -Candidato $candidato
+.\scripts\actualizar-produccion.ps1 -DryRun -Candidato $candidato -Copia $snapshotAbsoluto
+.\scripts\actualizar-produccion.ps1 -Apply -Candidato $candidato -Confirmar $candidato
+```
+
+**Check** comprueba la versión, configuración, requisitos y estado del
+puerto. Con `-Copia $snapshotAbsoluto` consulta la integridad y las cajas
+abiertas de ese respaldo. **DryRun** instala las dependencias de la candidata desde lockfiles,
+ejecuta lint, build y pruebas y ensaya SQLite en copias aisladas. **Apply**
+toma un respaldo final consistente bajo exclusión, vuelve a migrar y
+conciliar e instala la versión exacta. La API mantiene las escrituras
+bloqueadas mientras el actualizador comprueba la salud y el build.
+
+El informe local indica rutas de respaldo, fases y resultado. Conservá
+sus datos en una ubicación privada. Si queda un diario activo por un fallo
+antes de reabrir operaciones, consultá la guía y ejecutá:
+
+```powershell
+.\scripts\actualizar-produccion.ps1 -Recover -Confirmar $versionAnterior
+```
+
+Después de admitir operaciones con la candidata, cualquier vuelta a la
+versión anterior requiere preservar y conciliar los movimientos nuevos.
+[Guía de operación y rollback](docs/actualizacion-produccion.md)
+
 ## Decisiones técnicas destacadas
 
 **SQLite sobre PostgreSQL** — Para un comercio de un solo local con baja concurrencia, SQLite es más que suficiente. Elimina la necesidad de configurar un servidor de base de datos y simplifica el deploy. El acceso usa sentencias SQL preparadas de better-sqlite3.
