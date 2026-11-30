@@ -258,3 +258,17 @@ utilidades, esquema, migraciones, respaldos, scripts de Windows, SPA,
 suites Node y lockfiles. README, AGENTS, HANDOFF, LEARNING y la guía de
 respaldos resumen los cambios operativos. Bases, archivos laterales,
 configuración local, builds y archivos temporales siguen fuera de Git.
+
+## Lector USB en Nueva Venta
+
+- Con el foco en el buscador, los códigos exactos seguidos de Enter
+  agregan una unidad o presentación por lectura. Se valida el stock
+  compartido y Enter en el botón Confirmar no registra la venta.
+- Desde Nueva Venta, un administrador puede asignar códigos faltantes
+  o asociar un código desconocido a un producto o presentación existente.
+  La asignación es transaccional, respeta los códigos existentes y
+  conserva el carrito.
+- Verificado con lint, build, API y Edge en bases sintéticas. En Edge se
+  simularon lecturas por teclado, se comprobó el bloqueo de Enter y se
+  confirmó explícitamente una venta que descontó el stock exacto.
+  Queda pendiente probar el SAT LI102N Plus físico con sufijo Enter.

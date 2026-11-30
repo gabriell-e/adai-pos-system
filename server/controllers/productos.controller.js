@@ -110,6 +110,51 @@ const getLowStock = (req, res) => {
   }
 }
 
+const asignarCodigo = (req, res) => {
+  const { codigo_barras, presentacion_id = null } = req.body ?? {}
+  const codigo = typeof codigo_barras === 'string' ? codigo_barras.trim() : ''
+  if (!codigo || /[\x00-\x1f\x7f]/.test(codigo) ||
+      (presentacion_id !== null && (!Number.isSafeInteger(presentacion_id) || presentacion_id <= 0)))
+    return res.status(400).json({ error: 'Ingresá un código y una presentación válidos' })
+
+  try {
+    db.transaction(() => {
+      const producto = db.prepare('SELECT id, codigo_barras FROM productos WHERE id = ? AND activo = 1')
+        .get(req.params.id)
+      if (!producto) throw errorOperacion(404, 'Producto activo no encontrado')
+
+      const presentacion = presentacion_id === null
+        ? db.prepare(`
+            SELECT id, codigo_barras FROM presentaciones_producto
+            WHERE producto_id = ? AND unidades_por_paquete = 1 AND nombre = 'Unidad'
+              AND codigo_barras IS ?
+            ORDER BY id LIMIT 1
+          `).get(producto.id, producto.codigo_barras)
+        : db.prepare('SELECT id, codigo_barras FROM presentaciones_producto WHERE id = ? AND producto_id = ?')
+          .get(presentacion_id, producto.id)
+      if (presentacion_id !== null && !presentacion)
+        throw errorOperacion(404, 'Presentación no encontrada')
+
+      const destino = presentacion_id === null ? producto : presentacion
+      if (destino.codigo_barras && destino.codigo_barras !== codigo)
+        throw errorOperacion(409, 'El destino ya tiene un código de barras')
+      if (codigoOcupado(codigo, presentacion_id === null ? producto.id : 0, presentacion?.id))
+        throw errorOperacion(409, 'El código de barras ya existe')
+
+      if (presentacion_id === null)
+        db.prepare('UPDATE productos SET codigo_barras = ? WHERE id = ?')
+          .run(codigo, producto.id)
+      if (presentacion)
+        db.prepare('UPDATE presentaciones_producto SET codigo_barras = ? WHERE id = ?')
+          .run(codigo, presentacion.id)
+    }).immediate()
+
+    return getById(req, res)
+  } catch (err) {
+    return res.status(err.status || 500).json({ error: err.message })
+  }
+}
+
 const registrarAjuste = (productoId, usuarioId, cantidad, motivo) => {
   if (cantidad === 0) return
   db.prepare(`
@@ -354,4 +399,4 @@ const reponer = (req, res) => {
   }
 }
 
-module.exports = { getAll, getById, getByCodigoBarras, getLowStock, getValorInventario, create, update, remove, activar, reponer }
+module.exports = { getAll, getById, getByCodigoBarras, getLowStock, getValorInventario, create, update, remove, activar, reponer, asignarCodigo }

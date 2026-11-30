@@ -14,5 +14,6 @@ router.post('/:id/reposiciones', soloAdmin, ctrl.reponer)
 router.put('/:id',          soloAdmin, ctrl.update)
 router.delete('/:id',       soloAdmin, ctrl.remove)
 router.patch('/:id/activar', soloAdmin, ctrl.activar)
+router.patch('/:id/codigo-barras', soloAdmin, ctrl.asignarCodigo)
 
 module.exports = router

@@ -1,4 +1,5 @@
 import ReposicionVenta from './ReposicionVenta'
+import AsignarCodigoVenta from './AsignarCodigoVenta'
 import { contenido, completas, stockCompartido, faltaStock } from '../../utils/presentaciones'
 import useOperacion from '../../api/useOperacion'
 import { useState, useEffect, useRef, useMemo } from 'react'
@@ -13,6 +14,15 @@ const formatGs = n => `Gs. ${Number(n).toLocaleString('es-PY')}`
 // Máximo de productos en el desplegable de resultados. Antes era 6, y con
 // palabras como "leche" había productos que directamente nunca aparecían.
 const MAX_RESULTADOS = 12
+const presentacionVenta = producto => producto.presentaciones?.find(p => p.es_venta_defecto === 1)
+
+const coincidenciasCodigo = (productos, codigo) => productos.flatMap(producto => {
+  const presentaciones = (producto.presentaciones ?? []).filter(p => p.codigo_barras === codigo)
+  const destinos = presentaciones.map(presentacion => ({ producto, presentacion }))
+  if (producto.codigo_barras === codigo && !presentaciones.some(p => contenido(p) === 1))
+    destinos.push({ producto, presentacion: presentacionVenta(producto) })
+  return destinos
+})
 
 const NuevaVenta = () => {
   const operar = useOperacion()
@@ -25,12 +35,14 @@ const NuevaVenta = () => {
   const navigate    = useNavigate()
 
   const [productos, setProductos]     = useState([])
+  const [catalogoCargado, setCatalogoCargado] = useState(false)
   const [clientes, setClientes]       = useState([])
   const [carrito, setCarrito]         = useState([])
   const [cajaAbierta, setCajaAbierta] = useState(null)
 
   // Búsqueda producto
   const [busqueda, setBusqueda]       = useState('')
+  const [asignacionCodigo, setAsignacionCodigo] = useState(null)
   // cuántos productos coinciden en total, para avisar cuántos se quedaron
   // fuera del desplegable
   const [selectedIndex, setSelectedIndex] = useState(-1)
@@ -77,6 +89,7 @@ const NuevaVenta = () => {
         api.get('/caja/activa').catch(() => ({ data: null }))
       ])
       setProductos(prodRes.data.filter(p => p.activo === 1))
+      setCatalogoCargado(true)
       setClientes(cliRes.data)
       setCajaAbierta(cajaRes.data)
     }
@@ -93,6 +106,34 @@ const NuevaVenta = () => {
   const totalResultados = coincidencias.length
 
   const handleProductoKeyDown = (e) => {
+    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+      e.preventDefault()
+      if (e.repeat || guardando.current || asignacionCodigo) return
+      const codigo = e.currentTarget.value.trim()
+      if (!codigo) return
+
+      const destinos = coincidenciasCodigo(productos, codigo)
+      if (destinos.length === 1) {
+        const { producto, presentacion } = destinos[0]
+        agregarAlCarrito(producto, presentacion, true)
+      } else if (destinos.length > 1) {
+        setError('El código corresponde a más de un artículo. Revisá el catálogo.')
+      } else if (resultados[selectedIndex]) {
+        const producto = resultados[selectedIndex]
+        if (producto.presentaciones?.length > 1) mostrarSelectorPres(producto)
+        else agregarAlCarrito(producto, presentacionVenta(producto))
+        return
+      } else if (!catalogoCargado) {
+        setError('Esperá a que se cargue el catálogo')
+      } else if (puedeReponer) {
+        setAsignacionCodigo({ codigo })
+      } else {
+        setError('Código desconocido. Pedí a un administrador que lo asigne.')
+      }
+      setBusqueda('')
+      setSelectedIndex(-1)
+      return
+    }
     if (e.key === 'Tab') {
       e.preventDefault()
       if (carrito.length > 0) {
@@ -111,18 +152,6 @@ const NuevaVenta = () => {
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
       setSelectedIndex(prev => prev > 0 ? prev - 1 : resultados.length - 1)
-    } else if (e.key === 'Enter' && resultados[selectedIndex]) {
-      e.preventDefault()
-      const p = resultados[selectedIndex]
-      const porCodigo = p.presentaciones?.find(pres => pres.codigo_barras && pres.codigo_barras === busqueda.trim())
-      if (porCodigo) { agregarAlCarrito(p, porCodigo); return }
-      const presCount = p.presentaciones?.length || 0
-      if (presCount > 1) {
-        mostrarSelectorPres(p)
-      } else {
-        const presDefecto = p.presentaciones?.find(pr => pr.es_venta_defecto === 1)
-        agregarAlCarrito(p, presDefecto)
-      }
     }
   }
 
@@ -163,20 +192,24 @@ const NuevaVenta = () => {
   }
 
   // ── Carrito ──────────────────────────────────────────────────────────
-  const agregarAlCarrito = (producto, presentacion = null) => {
-    const pres = presentacion || producto.presentaciones?.find(p => p.es_venta_defecto === 1)
+  const agregarAlCarrito = (producto, presentacion = null, porEscaneo = false) => {
+    const pres = presentacion || presentacionVenta(producto)
 
     const key = pres ? `pres_${pres.id}` : `prod_${producto.id}`
     const existe = carrito.find(i => i._key === key)
     const unidad = producto.unidad || producto.unidad_base || 'unidad'
     const fraccionable = esUnidadPeso(unidad) && contenido(pres) === 1
-    const cantidad = existe ? Math.round((existe.cantidad + (fraccionable ? 0.1 : 1)) * 100) / 100 : 1
+    const incremento = fraccionable && !porEscaneo ? 0.1 : 1
+    const cantidad = existe ? Math.round((existe.cantidad + incremento) * 100) / 100 : 1
     if (cantidad > 999) return setError('Cantidad máxima: 999')
     const linea = {
       _key: key, producto_id: producto.id, presentation_id: pres?.id ?? null, nombre: producto.nombre,
       presentacion_nombre: pres?.nombre ?? null, precio_unitario: pres?.precio_venta || producto.precio_venta,
       tasa_iva: producto.tasa_iva, unidades_por_paquete: contenido(pres), unidad, fraccionable, cantidad
     }
+    const pedido = (pedidoBase.get(producto.id) ?? 0) - (existe ? existe.cantidad * contenido(existe) : 0)
+    if (porEscaneo && faltaStock(pedido + cantidad * contenido(linea), producto.stock))
+      return setError(`Stock insuficiente para ${producto.nombre}. Revisá el stock compartido.`)
     setCarrito(prev => existe ? prev.map(i => i._key === key ? linea : i) : [...prev, linea])
     setCantidades(prev => ({ ...prev, [key]: String(cantidad) }))
     setFaltanteServidor(null)
@@ -186,6 +219,23 @@ const NuevaVenta = () => {
     setShowPresSelector(false)
     setProductoParaPres(null)
     busquedaRef.current?.focus()
+  }
+
+  const cerrarAsignacionCodigo = () => {
+    setAsignacionCodigo(null)
+    setBusqueda('')
+    setSelectedIndex(-1)
+    requestAnimationFrame(() => busquedaRef.current?.focus())
+  }
+
+  const codigoAsignado = (producto, codigo) => {
+    setProductos(prev => prev.map(p => p.id === producto.id ? producto : p))
+    if (asignacionCodigo.codigo) {
+      const [destino] = coincidenciasCodigo([producto], codigo)
+      agregarAlCarrito(producto, destino?.presentacion, true)
+    }
+    setAviso(`Código ${codigo} guardado para ${producto.nombre}.`)
+    cerrarAsignacionCodigo()
   }
 
   const mostrarSelectorPres = (producto) => {
@@ -449,7 +499,7 @@ const NuevaVenta = () => {
 
         <div>
           <h1 className="text-2xl font-bold text-gray-800">Nueva Venta</h1>
-          <p className="text-sm text-gray-500 mt-0.5">Buscá productos por nombre o código de barras</p>
+          <p className="text-sm text-gray-500 mt-0.5">Escaneá en el buscador o buscá por nombre</p>
         </div>
 
         {/* Buscador productos */}
@@ -491,6 +541,9 @@ const NuevaVenta = () => {
                         </div>
                       </div>
                       <div className="flex items-center gap-2">
+                        {puedeReponer && (!p.codigo_barras || p.presentaciones?.some(pr => !pr.codigo_barras)) &&
+                          <button type="button" className="text-xs font-medium text-emerald-800"
+                            onClick={() => setAsignacionCodigo({ productoId: p.id })}>Asignar código</button>}
                         {puedeReponer && falta && <button type="button"
                           className="text-xs font-medium text-amber-800"
                           onClick={() => setReposicion({ producto_id: p.id, presentation_id: presDefecto?.id })}>Reponer</button>}
@@ -856,7 +909,9 @@ const NuevaVenta = () => {
             onClick={() => actualizarStock(pendienteActualizar)}>Actualizar stock</button>
         </p>}
         <button
+          type="button"
           onClick={handleSubmit}
+          onKeyDown={e => { if (e.key === 'Enter') e.preventDefault() }}
           disabled={cargando || carrito.length === 0 || !cajaAbierta}
           className="w-full bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold py-4 rounded-xl transition-colors text-base shadow-sm"
         >
@@ -955,6 +1010,8 @@ const NuevaVenta = () => {
 
       {reposicion && <ReposicionVenta productos={productos} seleccion={reposicion}
         onCerrar={() => setReposicion(null)} onRegistrada={reposicionRegistrada} />}
+      {asignacionCodigo && <AsignarCodigoVenta productos={productos} seleccion={asignacionCodigo}
+        onCerrar={cerrarAsignacionCodigo} onAsignado={codigoAsignado} />}
     </div>
   )
 }

@@ -309,6 +309,68 @@ test('Edge: reposición, asociación de factura física y cobro de fiado en móv
     assert.equal(await evaluar("document.querySelector('main').scrollTop"), scroll)
     assert.equal(await evaluar("document.body.innerText.includes('Otro nombre')"), false)
     assert.equal((await api('/clientes/' + cliente.id)).deuda_total, 0)
+
+    const articulo = await api('/productos', { method: 'POST', status: 201,
+      body: { nombre: 'Artículo para escanear', precio_venta: 1000, stock: 8 } })
+    const cajaEscaneable = await api(`/productos/${articulo.id}/presentaciones`, {
+      method: 'POST', status: 201, body: { nombre: 'Caja de tres', unidades_por_paquete: 3, precio_venta: 2700 }
+    })
+    const buscador = 'input[placeholder*="código de barras"]'
+    const enter = async () => {
+      const tecla = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }
+      await pagina('Input.dispatchKeyEvent', { ...tecla, type: 'keyDown', text: '\r' })
+      await pagina('Input.dispatchKeyEvent', { ...tecla, type: 'keyUp' })
+    }
+    const escanear = async codigo => {
+      await esperarCondicion(() => evaluar(`document.activeElement.matches(${JSON.stringify(buscador)})`),
+        'El foco no volvió al buscador')
+      await pagina('Input.insertText', { text: codigo })
+      await enter()
+    }
+    const cantidad = nombre => evaluar(`document.querySelector(${JSON.stringify('input[aria-label$="' + nombre + '"]')})?.value`)
+    await navegar('/ventas/nueva')
+    await ver('Nueva Venta')
+    await escribir(buscador, 'Artículo para escanear')
+    await click('Asignar código')
+    await escribir('dialog input', '0008123')
+    await evaluar("document.querySelector('dialog input').focus()")
+    await enter()
+    await escribir('dialog select', 'producto')
+    await click('Guardar código', 'dialog')
+    await ver('Código 0008123 guardado')
+    assert.equal(await cantidad('Unidad'), undefined)
+    await escanear('0008123')
+    await escanear('0008123')
+    assert.equal(await cantidad('Unidad'), '2')
+
+    await escanear('PACK-008')
+    await ver('Asociar código desconocido')
+    await click('Cancelar', 'dialog')
+    assert.equal(await cantidad('Unidad'), '2')
+    await escanear('PACK-008')
+    await escribir('dialog input', 'Artículo para escanear')
+    await click('Artículo para escanear', 'dialog')
+    await escribir('dialog select', String(cajaEscaneable.id))
+    await click('Guardar código', 'dialog')
+    await ver('Código PACK-008 guardado')
+    assert.equal(await cantidad('Caja de tres'), '1')
+    await escanear('PACK-008')
+    await escanear('PACK-008')
+    await ver('Stock insuficiente para Artículo para escanear')
+    assert.equal(await cantidad('Caja de tres'), '2')
+    assert.equal(await cantidad('Unidad'), '2')
+    const ventasAntes = db.prepare('SELECT COUNT(*) FROM ventas').pluck().get()
+    await evaluar("Array.from(document.querySelectorAll('button')).find(b => b.innerText.startsWith('Confirmar ·')).focus()")
+    await enter()
+    assert.equal(await evaluar('location.pathname'), '/ventas/nueva')
+    assert.equal(db.prepare('SELECT COUNT(*) FROM ventas').pluck().get(), ventasAntes)
+    assert.equal(db.prepare('SELECT stock FROM productos WHERE id = ?').pluck().get(articulo.id), 8)
+    await click('Confirmar ·')
+    await esperarCondicion(() => evaluar("location.pathname.startsWith('/ventas/') && !location.pathname.endsWith('/nueva')"),
+      'No abrió el detalle de la venta escaneada')
+    assert.equal(db.prepare('SELECT COUNT(*) FROM ventas').pluck().get(), ventasAntes + 1)
+    assert.equal(db.prepare('SELECT total FROM ventas ORDER BY id DESC LIMIT 1').pluck().get(), 7400)
+    assert.equal(db.prepare('SELECT stock FROM productos WHERE id = ?').pluck().get(articulo.id), 0)
     assert.deepEqual(excepciones, [])
     await cdp('Browser.close')
   } finally {

@@ -628,6 +628,49 @@ test('Presentaciones comparten stock y la reposición conserva costo, auditoría
   assert.equal(totalMovimientos.get() - cajaAntes, 0)
 })
 
+test('Códigos de barras: asignación acotada, permisos y unicidad entre destinos', async () => {
+  const crear = nombre => api('/productos', { method: 'POST', status: 201,
+    body: { nombre, precio_venta: 1250, precio_compra: 800, stock: 12 } })
+  const producto = await crear('Artículo de escaneo')
+  const otro = await crear('Otro artículo de escaneo')
+  const ruta = `/productos/${producto.id}`
+  const crearPack = (id, codigo_barras) => api(`/productos/${id}/presentaciones`, {
+    method: 'POST', status: codigo_barras ? 409 : 201,
+    body: { nombre: 'Pack', unidades_por_paquete: 4, precio_venta: 4200, codigo_barras }
+  })
+  const pack = await crearPack(producto.id)
+  const ajeno = await crearPack(otro.id)
+  const asignar = (codigo_barras, presentacion_id = null, opciones = {}) =>
+    api(ruta + '/codigo-barras', { method: 'PATCH', body: { codigo_barras, presentacion_id }, ...opciones })
+  await asignar('000125', null, { token: cajero, status: 403 })
+  await asignar('  ', null, { status: 400 })
+  await asignar('000124', ajeno.id, { status: 404 })
+  const base = await asignar(' 000125 ')
+  assert.equal(base.codigo_barras, '000125')
+  assert.equal(base.presentaciones.find(p => p.nombre === 'Unidad').codigo_barras, '000125')
+  assert.deepEqual(await asignar('000125'), base)
+  await crearPack(producto.id, '000125')
+  await asignar('000125', pack.id, { status: 409 })
+  await asignar('000126', null, { status: 409 })
+
+  const intentos = await Promise.all([
+    asignar('000126', pack.id).then(() => 200, err => err.actual),
+    api(`/productos/${otro.id}/codigo-barras`, {
+      method: 'PATCH', body: { codigo_barras: '000126', presentacion_id: ajeno.id }
+    }).then(() => 200, err => err.actual)
+  ])
+  assert.deepEqual(intentos.sort(), [200, 409])
+  const encontrado = await api('/productos/barcode/000126', { token: cajero })
+  assert.equal(encontrado.unidades_por_paquete, 4)
+  assert.equal(encontrado.precio_venta, 4200)
+  assert.equal(Object.hasOwn(encontrado, 'precio_compra'), false)
+  const actual = await api(ruta)
+  assert.equal(actual.stock, 12)
+  assert.equal(actual.precio_compra, 800)
+  assert.equal(db.pragma('integrity_check', { simple: true }), 'ok')
+  assert.deepEqual(db.pragma('foreign_key_check'), [])
+})
+
 test('Cobro de cliente distribuye un pago parcial, conserva saldos y evita duplicaciones', async () => {
   const cliente = await api('/clientes', { method: 'POST', status: 201, body: { nombre: 'Cobro agregado prueba' } })
   const producto = await api('/productos', { method: 'POST', status: 201, body: {

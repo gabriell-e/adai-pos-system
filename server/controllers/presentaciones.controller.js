@@ -35,7 +35,7 @@ const create = (req, res) => {
     if (!producto) return res.status(404).json({ error: 'Producto no encontrado' })
 
     const insertar = db.transaction(() => {
-      if (codigoOcupado(codigo_barras, req.params.productoId)) return null
+      if (codigoOcupado(codigo_barras)) return null
       if (es_venta_defecto) {
         db.prepare('UPDATE presentaciones_producto SET es_venta_defecto = 0 WHERE producto_id = ?')
           .run(req.params.productoId)
@@ -95,7 +95,12 @@ const update = (req, res) => {
 
     const actualizar = db.transaction(() => {
       if (codigo_barras !== undefined && codigo_barras !== presentacion.codigo_barras &&
-          codigoOcupado(codigo_barras, req.params.productoId, presentacion.id)) return false
+          codigoOcupado(codigo_barras, 0, presentacion.id)) return false
+      if (presentacion.codigo_barras && unidades_por_paquete != null && unidades_por_paquete !== 1 &&
+          presentacion.unidades_por_paquete === 1 &&
+          (codigo_barras === undefined || codigo_barras === presentacion.codigo_barras) &&
+          db.prepare('SELECT 1 FROM productos WHERE id = ? AND codigo_barras = ?')
+            .get(req.params.productoId, presentacion.codigo_barras)) return false
       if (es_venta_defecto) {
         db.prepare('UPDATE presentaciones_producto SET es_venta_defecto = 0 WHERE producto_id = ?')
           .run(req.params.productoId)
