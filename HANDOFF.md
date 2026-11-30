@@ -1,5 +1,36 @@
 # Adai POS System — HANDOFF
 
+## Revisión de la candidata de producción
+
+- `8e9574d` consolida el diagnóstico histórico y el tratamiento de costos
+  y cantidades inválidos. `3d57ae6` verifica que una caja con costos de
+  venta y consumo indeterminados cierra con efectivo esperado de Gs. 1.450,
+  contado de Gs. 1.440 y diferencia de −Gs. 10. La foto conserva los
+  indicadores indeterminados aunque luego cambien las filas de origen.
+- Pasaron lint, build, 26 pruebas y subpruebas del servidor y Edge
+  con el build verificado. Se cubrieron ventas, IVA, stock, presentaciones,
+  fiado, cierres, facturación física y escaneo simulado. La migración sobre
+  un duplicado del respaldo del 29 de noviembre pasó de 17 a 23 tablas,
+  con 24 cambios esperados, cero diferencias inesperadas, SQLite íntegro
+  y rollback verificado. El respaldo de ensayo contiene una caja abierta.
+- Pasaron los nueve escenarios del actualizador en instalaciones
+  sintéticas. La revisión corrigió la preparación de la prueba cuando
+  la barrera ya estaba versionada. Check, DryRun, Apply y Recover
+  pasaron, incluidos el rechazo ante diferencias y la recuperación
+  tras una interrupción previa a la reapertura.
+- Veredicto técnico favorable para el POS comercial, condicionado a
+  completar la preparación operativa de la instalación.
+- **Bloqueantes para instalar:** autorizar la ventana y el hash exacto,
+  cerrar caja con la versión instalada, detener el servicio, generar y
+  verificar un snapshot nuevo y repetir la conciliación. Si el origen
+  carece de la barrera, realizar la primera adopción supervisada.
+- **Bloqueante solo para habilitar preimpresos:** confirmar el régimen y la
+  operativa fiscal con el contador. El POS comercial puede operar aparte.
+- **No bloqueantes para el POS comercial:** validar el lector SAT físico
+  antes de depender del escaneo en caja y conservar como indeterminados
+  los costos antiguos sin evidencia. El borrador de Development Workflow
+  sigue fuera de la candidata.
+
 
 ## Consolidación, facturas físicas e históricos
 
