@@ -810,6 +810,53 @@ test('A19: asocia el número usado en papel sin repetir stock, caja ni la venta'
   assert.deepEqual(db.pragma('foreign_key_check'), [])
 })
 
+test('Cierre de caja conserva efectivo y resultados indeterminados en su foto persistida', async () => {
+  const vigente = db.prepare("SELECT id FROM caja WHERE estado = 'abierta'").get()
+  if (vigente) await api(`/caja/${vigente.id}/cerrar`, { method: 'PATCH', body: { monto_final: 0 } })
+  const caja = await api('/caja/abrir', { method: 'POST', status: 201, body: { monto_inicial: 1000 } })
+  const producto = await api('/productos', { method: 'POST', status: 201, body: {
+    nombre: 'Artículo sintético de cierre', precio_venta: 500, precio_compra: 100, stock: 3
+  } })
+  const venta = await api('/ventas', { method: 'POST', status: 201, body: {
+    tipo_pago: 'efectivo', items: [{ producto_id: producto.id, cantidad: 1, precio_unitario: 500 }]
+  } })
+  await api('/gastos', { method: 'POST', status: 201, body: { descripcion: 'Gasto de cierre', monto: 50 } })
+  await api('/consumo', { method: 'POST', status: 201, body: { producto_id: producto.id, cantidad: 1 } })
+  const ruta = '/caja/' + caja.id
+  const costoVenta = db.prepare('UPDATE detalle_venta SET precio_compra_unitario = ? WHERE venta_id = ?')
+  const costoConsumo = db.prepare('UPDATE consumo_propio SET precio_compra_unitario = ? WHERE caja_id = ?')
+  // Reproducir una caja con filas heredadas sin costo en SQLite sintético.
+  assert.equal(costoConsumo.run(null, caja.id).changes, 1)
+  const soloConsumo = (await api(ruta)).indicadores
+  assert.equal(soloConsumo.ganancia_bruta_simplificada, 400)
+  assert.equal(soloConsumo.resultado_operativo_simplificado, 350)
+  assert.equal(soloConsumo.resultado_despues_consumo, null)
+  assert.equal(costoVenta.run(0, venta.venta_id).changes, 1)
+
+  const cierre = await api(ruta + '/cerrar', { method: 'PATCH', body: { monto_final: 1440 } })
+  assert.equal(cierre.esperado, 1450)
+  assert.equal(cierre.diferencia, -10)
+  assert.equal(cierre.total_ventas, 500)
+  assert.equal(cierre.total_gastos, 50)
+  assert.equal(cierre.costo_vendido, null)
+  assert.equal(cierre.ganancia_bruta, null)
+  assert.equal(cierre.indicadores.resultado_operativo_simplificado, null)
+  assert.equal(cierre.indicadores.costo_consumo_propio, null)
+  assert.equal(cierre.indicadores.resultado_despues_consumo, null)
+  assert.equal(cierre.indicadores.lineas_costo_indeterminado, 1)
+  assert.equal(cierre.indicadores.consumos_costo_indeterminado, 1)
+
+  const foto = JSON.parse(db.prepare('SELECT cierre_json FROM caja WHERE id = ?').pluck().get(caja.id))
+  assert.deepEqual(foto.indicadores, cierre.indicadores)
+  costoVenta.run(100, venta.venta_id)
+  costoConsumo.run(100, caja.id)
+  const relectura = await api(ruta)
+  assert.deepEqual(relectura.indicadores, foto.indicadores)
+  assert.equal(relectura.esperado, 1450)
+  assert.equal(relectura.diferencia, -10)
+  await api(ruta + '/cerrar', { method: 'PATCH', status: 409, body: { monto_final: 1450 } })
+})
+
 test('Respaldo fallido, validación previa y restauración íntegra en la copia sintética', async () => {
   const carpeta = join(servidor, 'backups')
   const apartada = carpeta + '-test'
