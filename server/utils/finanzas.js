@@ -6,9 +6,11 @@ const cantidadHistorica = `COALESCE(dv.cantidad_base, CASE
   WHEN (SELECT COUNT(*) FROM detalle_venta d WHERE d.venta_id = dv.venta_id AND d.producto_id = dv.producto_id) = 1
   THEN (SELECT CASE WHEN COUNT(*) = 1 THEN MAX(m.cantidad) END FROM movimientos_stock m
     WHERE m.referencia_tipo = 'venta' AND m.referencia_id = dv.venta_id
-      AND m.tipo = 'salida' AND m.producto_id = dv.producto_id AND m.cantidad > 0)
+      AND m.tipo = 'salida' AND m.producto_id = dv.producto_id)
 END)`
-const costoHistorico = `(NULLIF(dv.precio_compra_unitario, 0) * (${cantidadHistorica}))`
+const positivo = campo => `(typeof(${campo}) IN ('integer', 'real') AND ${campo} > 0 AND ${campo} < 1e999)`
+const costoHistorico = `(CASE WHEN ${positivo('dv.precio_compra_unitario')} AND ${positivo(cantidadHistorica)}
+  THEN dv.precio_compra_unitario * (${cantidadHistorica}) END)`
 
 const rango = (alias, desde, hasta) => ({
   sql: [
@@ -44,9 +46,10 @@ const resumenFinanciero = ({ desde, hasta, cajaId, where, params, segmentado = f
     SELECT COALESCE(SUM(g.monto),0) AS total, COUNT(*) AS cantidad FROM gastos g
     WHERE g.estado = 'registrado' AND ${periodoGastos.sql} ${cajaId == null ? '' : 'AND g.caja_id = ?'}
   `).get(...periodoGastos.args, ...[cajaId].filter(x => x != null))
+  const consumoValido = `${positivo('c.precio_compra_unitario')} AND ${positivo('c.cantidad')}`
   const consumo = segmentado ? null : db.prepare(`
-    SELECT COALESCE(SUM(c.precio_compra_unitario * c.cantidad),0) AS conocido,
-      COUNT(*) FILTER (WHERE c.precio_compra_unitario IS NULL OR c.precio_compra_unitario <= 0) AS faltantes
+    SELECT COALESCE(SUM(c.precio_compra_unitario * c.cantidad) FILTER (WHERE ${consumoValido}),0) AS conocido,
+      COUNT(*) FILTER (WHERE NOT (${consumoValido})) AS faltantes
     FROM consumo_propio c WHERE ${periodoConsumo.sql} ${cajaId == null ? '' : 'AND c.caja_id = ?'}
   `).get(...periodoConsumo.args, ...[cajaId].filter(x => x != null))
   const costo = costos.faltantes ? null : costos.conocido

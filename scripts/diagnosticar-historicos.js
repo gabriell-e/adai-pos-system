@@ -17,7 +17,7 @@ function detalles(db, tiene, tipo) {
     ), detalle AS (
       SELECT *, COUNT(*) OVER (PARTITION BY ${referencia}, producto_id) AS lineas FROM ${tabla}
     )
-    SELECT d.${referencia} AS operacion, ${base} AS base, ${costo} AS costo,
+    SELECT d.${referencia} AS operacion, d.producto_id, ${base} AS base, ${costo} AS costo,
       (${presentacion} IS NOT NULL) AS presentacion, CASE
         WHEN typeof(${base}) IN ('integer', 'real') AND ${base} > 0 THEN 'guardada'
         WHEN ${base} IS NOT NULL THEN 'indeterminada'
@@ -76,9 +76,22 @@ function alcanceCostos(db, tiene, lineasVenta) {
   const afectadas = ventas.filter(v => v.afectada)
   const completadasAfectadas = completadas.filter(v => v.afectada)
   const costoConsumo = tiene('consumo_propio', 'precio_compra_unitario') ? 'precio_compra_unitario' : 'NULL'
-  const consumos = db.prepare(`SELECT ${costoConsumo} AS costo, strftime('%Y-%m', creado_en) AS periodo FROM consumo_propio ORDER BY periodo`).all()
+  const consumos = db.prepare(`SELECT producto_id, ${costoConsumo} AS costo, strftime('%Y-%m', creado_en) AS periodo FROM consumo_propio ORDER BY periodo`).all()
   const costosConsumo = costos(consumos)
   const consumosAfectados = consumos.filter(c => indeterminado(c.costo))
+  const porProducto = new Map()
+  const sumar = (productoId, campo) => {
+    if (!porProducto.has(productoId)) porProducto.set(productoId, {
+      producto_id: productoId, detalles_venta_sin_costo: 0, detalles_venta_sin_cantidad: 0, consumos_sin_costo: 0
+    })
+    porProducto.get(productoId)[campo]++
+  }
+  for (const linea of lineasVenta) {
+    if (indeterminado(linea.costo)) sumar(linea.producto_id, 'detalles_venta_sin_costo')
+    else if (linea.fuente === 'indeterminada') sumar(linea.producto_id, 'detalles_venta_sin_cantidad')
+  }
+  for (const consumo of consumosAfectados) sumar(consumo.producto_id, 'consumos_sin_costo')
+  const nombreProducto = db.prepare('SELECT nombre FROM productos WHERE id = ?').pluck()
   return {
     ventas: {
       total: ventas.length, afectadas: afectadas.length, porcentaje_afectadas: porcentaje(afectadas.length, ventas.length),
@@ -106,6 +119,8 @@ function alcanceCostos(db, tiene, lineasVenta) {
       total: consumos.length, ...costosConsumo, porcentaje_indeterminado: porcentaje(consumosAfectados.length, consumos.length),
       por_periodo: agregarPorMes(consumosAfectados, filas => ({ indeterminados: filas.length }))
     },
+    por_producto: [...porProducto.values()].sort((a, b) => a.producto_id - b.producto_id)
+      .map(p => ({ ...p, nombre: nombreProducto.get(p.producto_id) ?? null })),
     evidencia: {
       cero: 'Un cero legado puede ser un costo real o un valor de relleno. El esquema carece de procedencia para distinguirlos.',
       costos_reconstruidos: 0,
@@ -125,6 +140,8 @@ try {
   const copia = fs.realpathSync(argumento)
   if (!fs.statSync(copia).isFile())
     throw new Error('El diagnóstico requiere un archivo SQLite')
+  if (['-wal', '-shm', '-journal'].some(sufijo => fs.existsSync(copia + sufijo)))
+    throw new Error('El diagnóstico requiere un snapshot autónomo sin archivos laterales')
   const servidor = fs.realpathSync(path.join(__dirname, '..', 'server'))
   const relativa = path.relative(servidor, copia)
   if (!path.isAbsolute(relativa) && !relativa.startsWith('..' + path.sep))

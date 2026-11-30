@@ -52,6 +52,10 @@ test('El diagnóstico distingue costo ausente, cero ambiguo y ausencia de eviden
   })
   assert.equal(resultado.costos_historicos.consumo_propio.sin_dato, 1)
   assert.equal(resultado.costos_historicos.consumo_propio.cero_sin_evidencia, 1)
+  assert.deepEqual(resultado.costos_historicos.por_producto, [{
+    producto_id: 1, detalles_venta_sin_costo: 3, detalles_venta_sin_cantidad: 1,
+    consumos_sin_costo: 2, nombre: 'Sintético'
+  }])
   assert.equal(resultado.cantidades_base.ventas.recuperables_de_cantidad_directa, 2)
   assert.equal(resultado.cantidades_base.ventas.recuperables_de_movimiento_unico, 1)
   assert.equal(resultado.cantidades_base.ventas.sin_cantidad_base_indeterminadas, 1)

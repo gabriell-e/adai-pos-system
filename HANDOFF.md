@@ -47,6 +47,28 @@ y Excel conservan las advertencias correspondientes. Los cierres
 persistidos no se recalculan. Las cantidades reconstruibles se sustentan
 en datos originales, y el ensayo no reescribe registros históricos.
 
+El diagnóstico dirigido confirmó **260 productos distintos** con alguna
+afectación (93 en ventas, 189 en consumo y 22 en ambos). El desglose
+por producto y mes queda en el informe privado `diagnostico.json` del
+directorio temporal `adai-costos-*`. Las ventas completadas afectadas
+por mes, de mayo a noviembre, fueron 56, 9, 9, 6, 7, 84 y 142. Los
+consumos afectados de junio a noviembre fueron 90, 108, 147, 49, 152
+y 19. No hay evidencia suficiente para recuperar ninguno de los costos:
+el respaldo carece de historial que vincule un costo a esas operaciones.
+Los movimientos corroboran cantidades. Las compras y los valores de
+catálogo o presentación no acreditan el costo aplicado en esa fecha.
+
+Sobre la copia migrada, el resumen mensual devolvió `null` para costo
+vendido, ganancia bruta, resultado operativo y resultado después del
+consumo en los siete meses. Dashboard, Gráficas y Reportes muestran un
+guion y una advertencia al recibir esos indicadores. Caja usa el mismo
+indicador por sesión, pero el respaldo no contiene ventas vinculadas a
+cajas con las que comprobar un cierre histórico afectado. El Excel de
+ventas completadas marcó los totales como indeterminados y dejó en
+blanco el costo de 336 líneas. La línea restante pertenece a una venta
+anulada. Se corrigió el tratamiento de costos o cantidades inválidos
+y de movimientos de salida ambiguos, con regresión HTTP aislada.
+
 El ensayo de la nueva migración sobre el duplicado del respaldo informó
 `compatible_con_condiciones`, cero diferencias inesperadas, SQLite
 íntegro y cero referencias inválidas. Confirmó un cierre de caja pendiente
