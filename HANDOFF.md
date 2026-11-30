@@ -1,5 +1,29 @@
 # Adai POS System — HANDOFF
 
+## Producción — 30/11/2026 a las 04:32:21 (Paraguay)
+
+- Se instaló el commit `936dee3b9f1593ccea1c7216558a393d62a35cc6`
+  y se completó la primera adopción supervisada.
+- La migración fue compatible, con cero diferencias inesperadas e
+  integridad de SQLite correcta. La revisión visual fue aprobada y
+  se reabrieron las operaciones comerciales.
+- Se conservaron la instalación anterior y los respaldos. Las próximas
+  actualizaciones se harán con el actualizador PowerShell.
+  [Guía de actualización](docs/actualizacion-produccion.md)
+
+### Pendientes vigentes
+
+- Probar el lector físico SAT LI102N Plus USB con sufijo Enter.
+- Validar con el contador el régimen y la operativa antes de habilitar
+  preimpresos.
+- Confirmar que el respaldo posterior al despliegue se guardó y verificó
+  en la nube.
+
+## Registro histórico
+
+Las secciones siguientes conservan las verificaciones y decisiones de
+etapas anteriores. La lista vigente figura arriba.
+
 ## Candidata definitiva: Dashboard y guaraníes
 
 - El Dashboard conserva las tarjetas y gráficas. Usa primero los costos
@@ -27,7 +51,7 @@
   escritorio y móvil. El entorno de revisión sigue en
   `http://127.0.0.1:18486` sobre la copia aislada anterior.
 
-## Revisión de la candidata de producción
+### Revisión previa de la candidata de producción
 
 - `8e9574d` consolida el diagnóstico histórico y el tratamiento de costos
   y cantidades inválidos. `3d57ae6` verifica que una caja con costos de
@@ -45,18 +69,8 @@
   la barrera ya estaba versionada. Check, DryRun, Apply y Recover
   pasaron, incluidos el rechazo ante diferencias y la recuperación
   tras una interrupción previa a la reapertura.
-- Veredicto técnico favorable para el POS comercial, condicionado a
-  completar la preparación operativa de la instalación.
-- **Bloqueantes para instalar:** autorizar la ventana y el hash exacto,
-  cerrar caja con la versión instalada, detener el servicio, generar y
-  verificar un snapshot nuevo y repetir la conciliación. Si el origen
-  carece de la barrera, realizar la primera adopción supervisada.
-- **Bloqueante solo para habilitar preimpresos:** confirmar el régimen y la
-  operativa fiscal con el contador. El POS comercial puede operar aparte.
-- **No bloqueantes para el POS comercial:** validar el lector SAT físico
-  antes de depender del escaneo en caja y conservar como indeterminados
-  los costos antiguos sin evidencia. El borrador de Development Workflow
-  sigue fuera de la candidata.
+- La revisión técnica fue favorable para el POS comercial. La primera
+  adopción y los controles operativos se completaron el 30/11/2026.
 
 
 ## Consolidación, facturas físicas e históricos
@@ -366,7 +380,7 @@ de aplicar retención.
 - El script PowerShell se ejecutó con rclone simulado. Salida 1 con remoto caído y respaldo local existente, salida 4 con copia distinta y salida 0 con copias que coincidían. Drive, SMTP real y la tarea programada del Local quedaron fuera de la ejecución.
 - Los comandos de prueba usaron un directorio temporal, SQLite sintético, puerto loopback efímero y correo bloqueado o sin configuración. El build se generó en la carpeta ignorada del checkout de trabajo y se sirvió desde copias temporales.
 
-## Pendientes de la auditoría original
+## Pendientes registrados en la auditoría original (archivo)
 
 1. **Resultado diario.** El Dashboard local y el resultado de gráficas usan ventas menos gastos y consumo. Caja muestra ganancia bruta con costo histórico y el reporte de ventas usa ventas menos costo. Con ventas por Gs. 1.000.000, costo por Gs. 400.000, gastos por Gs. 50.000 y consumo por Gs. 20.000, los indicadores pueden mostrar Gs. 930.000, Gs. 600.000 o Gs. 530.000 según la definición. Acordar nombres y fórmulas antes de unificarlos. [Dashboard](client/src/pages/dashboard/Dashboard.jsx), [reportes](server/controllers/reportes.controller.js), [caja](server/controllers/caja.controller.js)
 2. **Permisos.** Menú y rutas de reportes y gastos siguen divergentes. Definir si el cajero necesita estadísticas del Dashboard, listados, exportación y alta o anulación de gastos por separado. [Rutas](server/routes), [menú](client/src/components/Layout.jsx)
