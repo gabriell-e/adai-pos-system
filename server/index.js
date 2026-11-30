@@ -30,6 +30,7 @@ if (!pruebaActualizacion && fs.existsSync(rutaActualizacion)) {
 }
 
 const express = require('express')
+const { instalacion } = require('./utils/verificar-arranque')
 const recuperacion = require('./utils/recuperacion')
 const rutaDb = path.join(__dirname, 'adai.db')
 if (require('node:fs').existsSync(recuperacion.carpetaActiva(rutaDb))) {
@@ -78,6 +79,7 @@ app.use('/api/gastos',     require('./routes/gastos.routes'))
 app.get('/api/ping', (req, res) => {
   res.json({ 
     mensaje: 'Adai POS funcionando ✅',
+    instalacion,
     hora_servidor: new Date().toLocaleString('es-PY', { timeZone: 'America/Asuncion' })
   })
 })

@@ -16,20 +16,13 @@ if exist "%~dp0server\recuperacion-actualizacion\activa.json" (
 )
 pushd "%~dp0server" || exit /b 1
 echo Iniciando servidor...
-start "" cmd /c "title Adai POS - Servidor && npm start"
-echo Esperando a que el servidor este listo...
-:: Verificar si el servidor arranco
-node utils/verificar-arranque.js
+node utils/verificar-arranque.js --iniciar
 set "ADAI_RESULTADO=%ERRORLEVEL%"
 popd
-if "%ADAI_RESULTADO%"=="0" (
+if not "%ADAI_RESULTADO%"=="0" (
     echo.
-    echo    Abrilo en tu navegador manualmente.
+    echo    Revisa los mensajes de esta consola.
     echo.
-) else (
-    echo.
-    echo    Revisa la consola del servidor.
-    echo.
+    pause
 )
-pause
 exit /b %ADAI_RESULTADO%

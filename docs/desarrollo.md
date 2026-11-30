@@ -29,7 +29,7 @@ La zona horaria es `America/Asuncion`. Usá [server/.env.example](../server/.env
 | `client/` | `npm run dev`, `npm run build`, `npm run build:watch`, `npm run lint`, `npm run preview` | Vite, compilación, lint y vista del build. |
 | `server/` | `npm run build`, `npm run start:prod` | Compilar el cliente desde el servidor o compilarlo e iniciar Express. |
 | `server/` | `npm run seed`, `npm run seed:prod`, `npm run migrate` | Datos demo, inicialización de producción y migración. Escriben datos o esquema. |
-| Raíz, Windows | `iniciar.bat` | Abre una consola para ADAI y verifica `/api/ping` en el `PORT`. |
+| Raíz, Windows | `iniciar.bat` | Ejecuta ADAI en la misma consola y abre el navegador al verificar el puerto. Si esa instalación ya responde, abre su URL sin iniciar otro servidor. |
 
 ## Cliente: dos puertos
 
