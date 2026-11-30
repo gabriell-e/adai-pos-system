@@ -1,5 +1,20 @@
 # Adai POS System — HANDOFF
 
+## Ajustes de UX y entorno local de prueba
+
+- Cobro de fiados permite desplegar los productos de cada venta pendiente
+  sin salir del diálogo. Nueva Venta propone Producto (unidad) cuando no
+  tiene código y admite reposición de mercadería existente sin observación.
+- Dashboard recupera las tarjetas, colores y gráficas anteriores usando
+  los indicadores financieros corregidos. La cobertura se indica por
+  período y sus detalles se despliegan bajo demanda. La gráfica puede
+  estimar consumo con cantidades registradas y costo vigente positivo de
+  catálogo para las filas faltantes. La estimación es visual y separada
+  de los resultados oficiales.
+- Pasaron lint, build, cinco escenarios HTTP dirigidos y Edge en
+  escritorio y móvil. El entorno de revisión sigue en
+  `http://127.0.0.1:18486` sobre la copia aislada anterior.
+
 ## Revisión de la candidata de producción
 
 - `8e9574d` consolida el diagnóstico histórico y el tratamiento de costos

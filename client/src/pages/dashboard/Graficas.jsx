@@ -36,10 +36,12 @@ const TooltipFmt = ({ active, payload, label }) => {
 
 const Graficas = ({ datos }) => {
   const { serieDiaria, datosPago, datosHora, datosProductos, periodo } = datos
+  const hayEstimaciones = serieDiaria.some(d => d.consumoEstimado != null)
+  const hayConsumoMedido = serieDiaria.some(d => d.consumo > 0)
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-      <Tarjeta titulo={`Ventas, gastos y consumo por día · ${periodo}`} vacio={!serieDiaria.some(d => d.ventas || d.gastos || d.consumo)}>
+      <Tarjeta titulo={`Ventas, gastos y consumo por día · ${periodo}`} vacio={!hayEstimaciones && !serieDiaria.some(d => d.ventas || d.gastos || d.consumo)}>
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={serieDiaria}>
             <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
@@ -51,7 +53,9 @@ const Graficas = ({ datos }) => {
             <Line type="monotone" dataKey="ventas" name="Ventas" stroke="#059669" strokeWidth={2} dot={{ r: 2.5 }} />
             <Line type="monotone" dataKey="gastos" name="Gastos" stroke="#ef4444" strokeWidth={2} dot={{ r: 2.5 }} />
             {/* Consumo propio: sale de la caja sin ser venta ni gasto */}
-            <Line type="monotone" dataKey="consumo" name="Consumo" stroke="#8b5cf6" strokeWidth={2} strokeDasharray="4 3" dot={{ r: 2.5 }} />
+            {(hayConsumoMedido || serieDiaria.every(d => d.consumo != null)) &&
+              <Line type="monotone" dataKey="consumo" name="Consumo" stroke="#8b5cf6" strokeWidth={2} strokeDasharray="4 3" dot={{ r: 2.5 }} />}
+            {hayEstimaciones && <Line dataKey="consumoEstimado" name="Consumo estimado" stroke="#8b5cf6" strokeWidth={0} dot={{ r: 3, fill: 'white', strokeWidth: 1.5 }} />}
           </LineChart>
         </ResponsiveContainer>
       </Tarjeta>

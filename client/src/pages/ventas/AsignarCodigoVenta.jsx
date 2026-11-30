@@ -7,12 +7,13 @@ import { opcionPresentacion } from '../../utils/presentaciones'
 const AsignarCodigoVenta = ({ productos, seleccion, onCerrar, onAsignado }) => {
   const [busqueda, setBusqueda] = useState('')
   const [productoId, setProductoId] = useState(seleccion.productoId ?? null)
-  const [destino, setDestino] = useState('')
+  const [destinoElegido, setDestino] = useState(null)
   const [codigo, setCodigo] = useState(seleccion.codigo ?? '')
   const [error, setError] = useState('')
   const [guardando, setGuardando] = useState(false)
   const enCurso = useRef(false)
   const producto = productos.find(p => p.id === productoId)
+  const destino = destinoElegido ?? (producto && !producto.codigo_barras ? 'producto' : '')
   const resultados = busqueda.trim() ? buscarProductos(productos, busqueda).slice(0, 12) : []
 
   const guardar = async () => {
@@ -54,18 +55,18 @@ const AsignarCodigoVenta = ({ productos, seleccion, onCerrar, onAsignado }) => {
             {resultados.map(p => <li key={p.id}>
               <button type="button" disabled={guardando} aria-pressed={p.id === productoId}
                 className="w-full px-3 py-2 text-left text-sm aria-pressed:bg-emerald-100"
-                onClick={() => { setProductoId(p.id); setDestino(''); setError('') }}>{p.nombre}</button>
+                onClick={() => { setProductoId(p.id); setDestino(null); setError('') }}>{p.nombre}</button>
             </li>)}
           </ul>
         )}
         {producto && <label className="block text-sm">
-          Destino en {producto.nombre}
+          Asignar código a
           <select value={destino} disabled={guardando} onChange={e => { setDestino(e.target.value); setError('') }}
             className="mt-1 w-full rounded-lg border px-3 py-2">
-            <option value="">Elegí el destino</option>
-            {!producto.codigo_barras && <option value="producto">Código del producto</option>}
+            <option value="" disabled>Elegí una presentación</option>
+            {!producto.codigo_barras && <option value="producto">Producto (unidad)</option>}
             {producto.presentaciones?.filter(p => !p.codigo_barras).map(p =>
-              <option key={p.id} value={p.id}>{opcionPresentacion(p, producto)}</option>
+              <option key={p.id} value={p.id}>Presentación · {opcionPresentacion(p, producto)}</option>
             )}
           </select>
         </label>}

@@ -151,4 +151,19 @@ const cobrarSaldo = (req, res) => {
   }
 }
 
-module.exports = { getAll, getById, getHistorial, cobrarSaldo, create, update, remove }
+const getDetalleFiado = (req, res) => {
+  const venta = db.prepare(`SELECT v.id FROM ventas v
+    WHERE v.id = ? AND v.cliente_id = ? AND v.estado = 'completada'
+      AND v.fiado_pagada = 0 AND (${saldoPendiente}) > 0`).get(req.params.ventaId, req.params.id)
+  if (!venta) return res.status(404).json({ error: 'Venta pendiente no encontrada' })
+  return res.json(db.prepare(`
+    SELECT dv.id, COALESCE(p.nombre, 'Producto sin ficha') AS producto, pp.nombre AS presentacion,
+      dv.cantidad, dv.subtotal
+    FROM detalle_venta dv
+    LEFT JOIN productos p ON p.id = dv.producto_id
+    LEFT JOIN presentaciones_producto pp ON pp.id = dv.presentacion_id
+    WHERE dv.venta_id = ? ORDER BY dv.id
+  `).all(venta.id))
+}
+
+module.exports = { getAll, getById, getHistorial, getDetalleFiado, cobrarSaldo, create, update, remove }

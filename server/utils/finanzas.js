@@ -93,4 +93,4 @@ const efectivoEsperado = (inicial, movimientos) => inicial + movimientos.reduce(
   return total + (['gasto', 'reembolso', 'retiro'].includes(m.tipo) ? -m.monto : m.monto)
 }, 0)
 
-module.exports = { rango, costoHistorico, cantidadHistorica, resumenFinanciero, efectivoEsperado }
+module.exports = { rango, positivo, costoHistorico, cantidadHistorica, resumenFinanciero, efectivoEsperado }

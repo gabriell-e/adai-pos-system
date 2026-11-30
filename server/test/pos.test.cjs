@@ -434,6 +434,15 @@ test('A16–A20: escenario financiero, alcance por rol, pagos y reintentos', asy
   assert.equal(filas['Ganancia bruta simplificada'], 600000)
   assert.equal(filas['Resultado operativo simplificado'], 550000)
   assert.equal(filas['Resultado después del consumo'], 530000)
+  const cambiarCosto = db.prepare('UPDATE consumo_propio SET precio_compra_unitario = ? WHERE producto_id = ?')
+  cambiarCosto.run(null, consumir.id)
+  const visual = await api('/reportes/graficas?periodo=hoy')
+  assert.equal(visual.consumo_por_dia[0].monto, null)
+  assert.equal(visual.consumo_por_dia[0].estimacion_visual, 20000)
+  assert.equal(visual.resumen.resultado_operativo_simplificado, 550000)
+  assert.equal(visual.resumen.resultado_despues_consumo, null)
+  assert.equal((await api('/caja/' + caja.id)).indicadores.costo_consumo_propio, null)
+  cambiarCosto.run(20000, consumir.id)
 
   const cobro = { monto: 100000, medio: 'efectivo' }
   const claveCobro = randomUUID()
@@ -604,7 +613,7 @@ test('Presentaciones comparten stock y la reposición conserva costo, auditoría
 
   const rutaReponer = ruta + '/reposiciones'
   const reponer = { presentation_id: carton.id, cantidad: 1, contenido_esperado: 24,
-    origen: 'existente', motivo: 'Mercadería en depósito' }
+    origen: 'existente' }
   const totalMovimientos = db.prepare('SELECT COUNT(*) FROM movimientos_caja').pluck()
   const cajaAntes = totalMovimientos.get()
   await api(rutaReponer, { method: 'POST', body: reponer, token: cajero, status: 403 })
@@ -616,6 +625,7 @@ test('Presentaciones comparten stock y la reposición conserva costo, auditoría
   assert.deepEqual(reposiciones[0], reposiciones[1])
   assert.equal(reposiciones[0].stock, 42)
   await api(rutaReponer, { method: 'POST', clave, body: { ...reponer, cantidad: 2 }, status: 409 })
+  await api(rutaReponer, { method: 'POST', body: { cantidad: 1, origen: 'ajuste' }, status: 400 })
   const ajuste = await api(rutaReponer, { method: 'POST', body: { cantidad: 1, origen: 'ajuste', motivo: 'Recuento' }, status: 201 })
   assert.equal(ajuste.stock, 43)
   assert.equal(totalMovimientos.get(), cajaAntes)
@@ -705,6 +715,11 @@ test('Cobro de cliente distribuye un pago parcial, conserva saldos y evita dupli
   })
   assert.equal((await api(ruta)).deuda_total, 2000)
   assert.equal((await api(ruta + '/historial')).length, 2)
+  const detalle = await api(ruta + '/fiado/' + antigua.venta_id, { token: cajero })
+  assert.equal(detalle[0].producto, 'Cobro artículo sintético')
+  assert.equal(detalle[0].cantidad, 1)
+  assert.equal(Object.hasOwn(detalle[0], 'precio_compra_unitario'), false)
+  await api('/clientes/0/fiado/' + antigua.venta_id, { token: cajero, status: 404 })
   await cobrar(2001, 'efectivo', randomUUID(), 400)
   const clave = randomUUID()
   const pagos = await Promise.all([1, 2].map(() => cobrar(1200, 'transferencia', clave)))
@@ -712,6 +727,7 @@ test('Cobro de cliente distribuye un pago parcial, conserva saldos y evita dupli
   assert.equal(pagos[0].cobros.length, 2)
   assert.equal(pagos[0].saldo, 800)
   assert.equal((await api(ruta + '/historial'))[0].id, nueva.venta_id)
+  await api(ruta + '/fiado/' + antigua.venta_id, { token: cajero, status: 404 })
   assert.equal(db.prepare('SELECT fiado_pagada FROM ventas WHERE id = ?').pluck().get(antigua.venta_id), 1)
   await cobrar(1201, 'transferencia', clave, 409)
   assert.equal((await cobrar(800, 'efectivo', randomUUID())).saldo, 0)

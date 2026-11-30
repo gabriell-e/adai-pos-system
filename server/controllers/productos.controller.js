@@ -357,11 +357,13 @@ const activar = (req, res) => {
 }
 
 const reponer = (req, res) => {
-  const { presentation_id, cantidad, origen, motivo, contenido_esperado } = req.body ?? {}
+  const { presentation_id, cantidad, origen, motivo = '', contenido_esperado } = req.body ?? {}
   try {
     const resultado = ejecutarOperacion(req, 'stock.reponer', () => {
-      if (!['existente', 'ajuste'].includes(origen) || typeof motivo !== 'string' || !motivo.trim() || motivo.length > 180)
-        throw errorOperacion(400, 'Elegí el origen y escribí un motivo de hasta 180 caracteres')
+      if (!['existente', 'ajuste'].includes(origen) || typeof motivo !== 'string' || motivo.length > 180 ||
+          (origen === 'ajuste' && !motivo.trim()))
+        throw errorOperacion(400, 'Elegí un origen e ingresá una observación de hasta 180 caracteres en Otro')
+      const observacion = motivo.trim()
       const producto = db.prepare('SELECT id, stock, unidad FROM productos WHERE id = ? AND activo = 1').get(req.params.id)
       if (!producto) throw errorOperacion(404, 'Producto activo no encontrado')
       const presentacion = presentation_id == null ? null : db.prepare(`
@@ -384,13 +386,14 @@ const reponer = (req, res) => {
         INSERT INTO reposiciones_stock (producto_id, usuario_id, presentacion_nombre, cantidad, cantidad_base,
           origen, motivo, creado_en) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       `).run(producto.id, req.usuario.id, presentacion?.nombre ?? producto.unidad ?? 'unidad', cantidad, cantidadBase,
-        origen, motivo.trim(), fecha)
+        origen, observacion, fecha)
       db.prepare('UPDATE productos SET stock = ? WHERE id = ?').run(stock, producto.id)
       db.prepare(`
         INSERT INTO movimientos_stock (producto_id, usuario_id, tipo, cantidad, referencia_tipo, referencia_id, motivo, creado_en)
         VALUES (?, ?, ?, ?, 'manual', ?, ?, ?)
       `).run(producto.id, req.usuario.id, origen === 'ajuste' ? 'ajuste' : 'entrada', cantidadBase, id,
-        (origen === 'ajuste' ? 'Ajuste de inventario' : 'Mercadería existente') + ' · ' + motivo.trim(), fecha)
+        (origen === 'ajuste' ? 'Ajuste de inventario' : 'Mercadería existente') +
+          (observacion ? ' · ' + observacion : ''), fecha)
       return { id, producto_id: producto.id, cantidad_base: cantidadBase, stock }
     })
     res.status(201).json(resultado)

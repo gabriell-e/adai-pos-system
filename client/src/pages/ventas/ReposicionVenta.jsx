@@ -42,8 +42,9 @@ export default function ReposicionVenta({ productos, seleccion, onCerrar, onRegi
     e.preventDefault()
     if (ocupado) return
     setError('')
-    if (!producto || !Number.isFinite(valor) || valor <= 0 || (!puedeFraccionar && !Number.isInteger(valor)) || !motivo.trim())
-      return setError('Elegí un producto, ingresá un motivo y una cantidad válida para esa presentación.')
+    if (!producto || !Number.isFinite(valor) || valor <= 0 || (!puedeFraccionar && !Number.isInteger(valor)))
+      return setError('Elegí un producto y una cantidad válida para esa presentación.')
+    if (origen !== 'existente' && !motivo.trim()) return setError('Ingresá una observación.')
     if (origen === 'compra' && !(Number(costo) > 0 && Number.isFinite(Number(costo))))
       return setError('Ingresá el importe efectivamente pagado por cada presentación.')
     setOcupado(true)
@@ -92,7 +93,7 @@ export default function ReposicionVenta({ productos, seleccion, onCerrar, onRegi
         <label className="block">Origen
           <select className={campo} value={origen} onChange={e => setOrigen(e.target.value)}>
             <option value="existente">Mercadería existente sin registrar</option>
-            <option value="ajuste">Ajuste de inventario (sumar diferencia)</option>
+            <option value="ajuste">Otro (ajuste de inventario)</option>
             <option value="compra">Compra nueva</option>
           </select>
         </label>
@@ -111,8 +112,8 @@ export default function ReposicionVenta({ productos, seleccion, onCerrar, onRegi
             Total Gs. {formatoGs.format(valor * Number(costo))} · Gs. {formatoCantidad(Number(costo) / contenido(presentacion))} por unidad de inventario
           </p>}
         </div>}
-        <label className="block">Motivo del ingreso
-          <input className={campo} maxLength={180} value={motivo} required onChange={e => setMotivo(e.target.value)} />
+        <label className="block">Observación {origen === 'existente' && '(opcional)'}
+          <input className={campo} maxLength={180} value={motivo} required={origen !== 'existente'} onChange={e => setMotivo(e.target.value)} />
         </label>
       </fieldset>
       {error && <p role="alert" className="text-red-700">{error}</p>}

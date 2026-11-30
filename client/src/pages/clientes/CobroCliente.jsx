@@ -6,6 +6,31 @@ import Modal from '../../components/Modal'
 const gs = n => 'Gs. ' + Number(n).toLocaleString('es-PY')
 const campo = 'mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2'
 
+function DetalleFiado({ ruta, fila }) {
+  const [abierto, setAbierto] = useState(false)
+  const [detalle, setDetalle] = useState(null)
+  const [error, setError] = useState(false)
+  useEffect(() => {
+    if (!abierto) return
+    const control = new AbortController()
+    api.get(`${ruta}/fiado/${fila.id}`, { signal: control.signal })
+      .then(({ data }) => { setDetalle(data); setError(false) })
+      .catch(() => { if (!control.signal.aborted) setError(true) })
+    return () => control.abort()
+  }, [abierto, ruta, fila.id])
+  return <details className="rounded-lg border px-3 py-2" onToggle={e => setAbierto(e.currentTarget.open)}>
+    <summary className="cursor-pointer text-emerald-800">{fila.numero_factura || `Venta #${fila.id}`} · {gs(fila.monto_fiado)}</summary>
+    {abierto && (error ? <p role="alert">No se pudo consultar el detalle. Cerrá y volvé a abrir la venta.</p> :
+      !detalle ? <p role="status">Consultando productos…</p> : !detalle.length ? <p>Esta venta no tiene detalle disponible.</p> :
+        <ul className="mt-2 space-y-1">
+          {detalle.map(item => <li key={item.id} className="flex justify-between gap-2">
+            <span>{item.cantidad} × {item.producto}{item.presentacion && ` · ${item.presentacion}`}</span>
+            <span className="shrink-0">{gs(item.subtotal)}</span>
+          </li>)}
+        </ul>)}
+  </details>
+}
+
 export default function CobroCliente({ cliente, onCerrar, onActualizada }) {
   const operar = useOperacion()
   const [datos, setDatos] = useState(null)
@@ -77,6 +102,10 @@ export default function CobroCliente({ cliente, onCerrar, onActualizada }) {
             </option>)}
           </select>
         </label>
+        <div className="space-y-1">
+          <p className="font-medium">Productos de las ventas pendientes</p>
+          {datos.filas.map(fila => <DetalleFiado key={fila.id} ruta={ruta} fila={fila} />)}
+        </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <label>Monto a cobrar (Gs.)
             <input className={campo} type="number" inputMode="numeric" step="1" min="1" max={limite}

@@ -1,4 +1,3 @@
-import IndicadoresFinancieros from '../../components/IndicadoresFinancieros'
 import { useAuth } from '../../context/AuthContext'
 import { useState, useEffect, lazy, Suspense } from 'react'
 import { Link } from 'react-router-dom'
@@ -8,6 +7,8 @@ import api from '../../api/axios'
 const Graficas = lazy(() => import('./Graficas'))
 
 const formatGs    = n => `Gs. ${Number(n || 0).toLocaleString('es-PY')}`
+const montoVisible = n => n == null ? '—' : formatGs(n)
+const colorResultado = n => n == null ? 'text-gray-800' : n >= 0 ? 'text-emerald-600' : 'text-red-600'
 const formatFecha = f => new Date(f).toLocaleString('es-PY', { dateStyle: 'short', timeStyle: 'short' })
 
 // `grande` agranda el número para los montos que se leen de un vistazo. Sin
@@ -42,13 +43,13 @@ const StatDesglose = ({ titulo, lineas, total, vacio = 'Sin datos', totalClase =
         ) : conDatos.map(l => (
           <div key={l.clave} className="flex items-center justify-between text-sm">
             <span className="text-gray-600">{l.etiqueta}</span>
-            <span className={`font-medium ${l.clase}`}>{formatGs(l.monto)}</span>
+            <span className={`font-medium ${l.clase}`}>{montoVisible(l.monto)}</span>
           </div>
         ))}
       </div>
       <div className="flex items-center justify-between border-t mt-2 pt-2">
         <span className="text-sm text-gray-500">Total</span>
-        <span className={`font-bold ${totalClase}`}>{formatGs(total)}</span>
+        <span className={`font-bold ${totalClase}`}>{montoVisible(total)}</span>
       </div>
     </div>
   )
@@ -62,6 +63,27 @@ const StatPagos = ({ lineas, total }) => (
     vacio="Sin ventas hoy"
   />
 )
+
+const rubro = (clave, etiqueta, monto, clase) => ({ clave, etiqueta, monto, clase })
+const deducir = monto => monto == null ? null : -monto
+
+const DetallesPeriodo = ({ datos }) => {
+  const incompleto = datos.lineas_costo_indeterminado > 0 || datos.consumos_costo_indeterminado > 0 ||
+    datos.cobros_incompletos || datos.deudas_indeterminadas > 0
+  return <details className="text-xs text-gray-600">
+    <summary className={`cursor-pointer ${incompleto ? 'text-amber-800' : ''}`}>
+      {incompleto ? 'Período incompleto' : 'Período completo'} · Ver detalles
+    </summary>
+    <div className="mt-2 space-y-1">
+      <p>Ganancia bruta: {montoVisible(datos.ganancia_bruta_simplificada)} · Resultado operativo: {montoVisible(datos.resultado_operativo_simplificado)}</p>
+      <p>Resultado final = ventas netas menos costo histórico vendido, gastos y consumo propio. Importes con IVA incluido.</p>
+      {datos.lineas_costo_indeterminado > 0 && <p>Líneas de venta con costo indeterminado: {datos.lineas_costo_indeterminado}.</p>}
+      {datos.consumos_costo_indeterminado > 0 && <p>Consumos con costo indeterminado: {datos.consumos_costo_indeterminado}. Si hay una estimación visible, usa el costo vigente del catálogo para las cantidades registradas sin costo histórico.</p>}
+      {datos.deudas_indeterminadas > 0 && <p>Algunas deudas históricas requieren conciliación.</p>}
+      {datos.cobros_incompletos && <p>Los cobros por medio incluyen los movimientos comprobables.</p>}
+    </div>
+  </details>
+}
 
 const Dashboard = () => {
   const { usuario } = useAuth()
@@ -122,9 +144,15 @@ const Dashboard = () => {
   const ventasHoy = ventas.filter(v => v.creado_en?.slice(0, 10) === hoy && v.estado === 'completada')
   const totalHoy = resumen?.ventas_netas ?? 0
   const fiadoPendiente = resumen?.deuda_pendiente ?? 0
+  const coloresPago = { efectivo: 'text-emerald-600', transferencia: 'text-blue-600' }
   const pagos = Object.entries(resumen?.cobros_por_medio ?? {}).map(([medio, monto]) => ({
-    clave: medio, etiqueta: medio, monto, clase: 'text-emerald-600 capitalize'
+    clave: medio, etiqueta: medio, monto, clase: `${coloresPago[medio] ?? 'text-purple-600'} capitalize`
   }))
+  const resultadoHoy = resumen?.resultado_despues_consumo
+  const diasConsumo = graf?.consumo_por_dia ?? []
+  const estimacionConsumo = graf?.resumen.costo_consumo_propio == null && diasConsumo.length &&
+    diasConsumo.every(d => d.monto != null || d.estimacion_visual != null)
+    ? diasConsumo.reduce((suma, d) => suma + (d.monto ?? d.estimacion_visual), 0) : null
 
   // Ventas y gastos por día, juntos para poder comparar
   //
@@ -136,7 +164,7 @@ const Dashboard = () => {
     if (!graf) return []
     const ventas = new Map(graf.por_dia.map(d => [d.dia, d.monto]))
     const gastos = new Map(graf.gastos_por_dia.map(g => [g.dia, g.monto]))
-    const consumo = new Map((graf.consumo_por_dia || []).map(c => [c.dia, c.monto]))
+    const consumo = new Map(graf.consumo_por_dia.map(c => [c.dia, c]))
 
     // 'AAAA-MM-DD' -> 'DD/MM'. Antes se recortaba con slice(5) y quedaba
     // 'MM-DD' (formato americano), y al ordenar por esa etiqueta los meses
@@ -153,7 +181,8 @@ const Dashboard = () => {
         fecha: dia,
         ventas: ventas.get(dia) || 0,
         gastos: gastos.get(dia) || 0,
-        consumo: consumo.has(dia) ? consumo.get(dia) : 0
+        consumo: consumo.has(dia) ? consumo.get(dia).monto : 0,
+        consumoEstimado: consumo.get(dia)?.estimacion_visual ?? null
       })
       // Mediodía en UTC para que el cambio de día no se corra por la zona
       const f = new Date(`${dia}T12:00:00Z`)
@@ -231,8 +260,15 @@ const Dashboard = () => {
         <StatPagos lineas={pagos} total={resumen?.total_cobrado ?? 0} />
         <Stat label="Deuda de ventas de hoy" valor={formatGs(fiadoPendiente)}
           color={fiadoPendiente > 0 ? 'text-amber-600' : 'text-gray-800'} />
+        {esAdmin && resumen && <StatDesglose titulo="Resultado de hoy" total={resultadoHoy}
+          totalClase={colorResultado(resultadoHoy)} vacio="Sin movimientos hoy" lineas={[
+            rubro('ventas', 'Ventas', resumen.ventas_netas, 'text-emerald-600'),
+            rubro('costos', '(-) Costos', deducir(resumen.costo_mercaderia), 'text-red-600'),
+            rubro('gastos', '(-) Gastos', deducir(resumen.gastos_operativos), 'text-red-600'),
+            rubro('consumo', '(-) Consumo propio', deducir(resumen.costo_consumo_propio), 'text-red-600')
+          ]} />}
       </div>
-      {esAdmin && resumen && <IndicadoresFinancieros datos={resumen} />}
+      {esAdmin && resumen && <DetallesPeriodo datos={resumen} />}
       {esAdmin && <>
       {/* Gráficas */}
       <div className="flex items-center justify-between flex-wrap gap-3">
@@ -269,7 +305,18 @@ const Dashboard = () => {
         </div>
       ) : (
         <>
-          <IndicadoresFinancieros datos={graf.resumen} />
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <Stat label="Ventas del período" valor={formatGs(graf.resumen.ventas_netas)}
+              sub={`${graf.resumen.cantidad_ventas} ventas`} color="text-emerald-600" />
+            <Stat label="Consumo propio" valor={montoVisible(graf.resumen.costo_consumo_propio)}
+              sub={estimacionConsumo != null ? `Estimación visual: ${formatGs(estimacionConsumo)}` :
+                graf.resumen.unidades_consumo > 0 ? `${graf.resumen.unidades_consumo} unidades registradas` : 'Sin consumo en el período'}
+              color="text-purple-600" />
+            <Stat label="Gastos operativos" valor={formatGs(graf.resumen.gastos_operativos)} sub="Del período" color="text-red-500" />
+            <Stat label="Tras gastos y consumo" valor={montoVisible(graf.resumen.resultado_despues_consumo)}
+              sub="Ventas − costos − gastos − consumo" color={colorResultado(graf.resumen.resultado_despues_consumo)} />
+          </div>
+          <DetallesPeriodo datos={graf.resumen} />
 
           <Suspense fallback={
             <div className="bg-white rounded-xl shadow-sm h-80 flex items-center justify-center">
