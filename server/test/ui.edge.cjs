@@ -3,7 +3,7 @@ const { after, before, test } = require('node:test')
 const { spawn } = require('node:child_process')
 const { randomBytes, randomUUID } = require('node:crypto')
 const { once } = require('node:events')
-const { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } = require('node:fs')
+const { cpSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } = require('node:fs')
 const { tmpdir } = require('node:os')
 const { join, resolve } = require('node:path')
 const { setTimeout: esperar } = require('node:timers/promises')
@@ -112,7 +112,10 @@ after(async () => {
       await terminado
     }
   }
-  rmSync(raiz, { recursive: true, force: true, maxRetries: 4, retryDelay: 50 })
+  // Edge puede liberar su perfil temporal unos instantes después del proceso principal.
+  assert.equal(resolve(raiz, '..'), resolve(tmpdir()))
+  const { rm } = require('node:fs/promises')
+  await rm(raiz, { recursive: true, force: true, maxRetries: 12, retryDelay: 200 })
 })
 
 
