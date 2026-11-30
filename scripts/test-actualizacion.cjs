@@ -24,7 +24,7 @@ let ocupada
 
 function git(...args) {
   const res = spawnSync('git', ['-C', instalacion, ...args], { encoding: 'utf8', windowsHide: true })
-  assert.equal(res.status, 0, res.stderr)
+  assert.equal(res.status, 0, res.stderr || res.stdout || res.error?.message)
   return res.stdout.trim()
 }
 
@@ -100,7 +100,7 @@ before(async () => {
     fs.copyFileSync(path.join(repositorio, nombre), path.join(instalacion, nombre))
   }
   git('add', '--', 'server/index.js', 'scripts/actualizar-produccion.js', 'scripts/actualizar-produccion.ps1')
-  git('-c', 'user.name=Prueba', '-c', 'user.email=prueba@example.test', 'commit', '--quiet', '-m', 'fixture con barrera')
+  git('-c', 'user.name=Prueba', '-c', 'user.email=prueba@example.test', 'commit', '--quiet', '--allow-empty', '-m', 'fixture con barrera')
   origen = git('rev-parse', 'HEAD')
   fs.appendFileSync(path.join(instalacion, 'README.md'), '\nCandidata sintética.\n')
   git('add', '--', 'README.md')
