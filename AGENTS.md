@@ -29,4 +29,6 @@ Dinero, stock, seguridad, migraciones, respaldos y producción son críticos: co
 
 Rama `main`; mensajes en español con verbo de acción. Actualizá HANDOFF al dejar trabajo relevante, LEARNING con conocimiento duradero y README solo si cambia el uso.
 
+GitHub (`origin`) es el canal principal de distribución. En producción recibí los commits con `git fetch` e instalá el hash aprobado con respaldo y conciliación previos al cambio de versión.
+
 Stack, comandos, convenciones y pruebas: [docs/desarrollo.md](docs/desarrollo.md). Actualización y rollback: [docs/actualizacion-produccion.md](docs/actualizacion-produccion.md).
