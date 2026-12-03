@@ -259,15 +259,17 @@ const update = (req, res) => {
       db.prepare(`
         UPDATE productos SET
           nombre = ?, codigo_barras = ?,
-          costo_origen_compra = CASE WHEN precio_compra IS ? THEN costo_origen_compra END, precio_compra = ?,
+          costo_origen_compra = CASE WHEN ? IS NULL OR precio_compra IS ? THEN costo_origen_compra END,
+          precio_compra = COALESCE(?, precio_compra),
           precio_venta = ?, stock = ?, stock_minimo = ?,
           categoria_id = ?, tasa_iva = ?, unidad = ?, unidad_base = ?
         WHERE id = ?
       `).run(
         nombre.trim(),
         codigo_barras || null,
-        precio_compra || 0,
-        precio_compra || 0,
+        precio_compra ?? null,
+        precio_compra ?? null,
+        precio_compra ?? null,
         precio_venta,
         stock         ?? anterior.stock,
         stock_minimo  ?? 5,
@@ -282,10 +284,12 @@ const update = (req, res) => {
       if (presDefecto) {
         db.prepare(`
           UPDATE presentaciones_producto SET
-            precio_venta = ?, costo_origen_compra = CASE WHEN precio_compra IS ? THEN costo_origen_compra END,
-            precio_compra = ?, codigo_barras = ?
+            precio_venta = ?,
+            costo_origen_compra = CASE WHEN ? IS NULL OR precio_compra IS ? THEN costo_origen_compra END,
+            precio_compra = COALESCE(?, precio_compra), codigo_barras = ?
           WHERE id = ?
-        `).run(precio_venta, precio_compra || 0, precio_compra || 0, codigo_barras || null, presDefecto.id)
+        `).run(precio_venta, precio_compra ?? null, precio_compra ?? null, precio_compra ?? null,
+          codigo_barras || null, presDefecto.id)
       }
 
       registrarAjuste(req.params.id, req.usuario.id, (stock ?? anterior.stock) - anterior.stock, 'Ajuste manual')

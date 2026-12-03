@@ -71,7 +71,7 @@ const resumenFinanciero = ({ desde, hasta, cajaId, where, params, segmentado = f
   const cobros = movimientos.filter(m => m.tipo === 'venta' || m.tipo === 'fiado')
   const cobrosPorMedio = {}
   for (const m of cobros) cobrosPorMedio[m.medio] = (cobrosPorMedio[m.medio] ?? 0) + m.monto
-  const cobrosIncompletos = db.prepare(`
+  const cobrosIncompletos = cajaId == null && db.prepare(`
     SELECT EXISTS(SELECT 1 FROM ventas v WHERE ${periodoVentas.sql}
       AND v.caja_id IS NULL AND v.estado = 'completada' AND v.total > 0
       ${usuarioId == null ? '' : 'AND v.usuario_id = ?'}

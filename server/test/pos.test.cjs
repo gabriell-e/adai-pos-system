@@ -521,6 +521,9 @@ test('A23: costo de compra reversible con evidencia e histórico indeterminado s
   const costo = async () => (await api('/productos/' + producto.id)).precio_compra
   const primera = await comprar(200)
   const segunda = await comprar(300)
+  await api('/productos/' + producto.id, { method: 'PUT', body: {
+    nombre: 'Costo de prueba editado', precio_venta: 500
+  } })
   await cancelar(primera.compra_id)
   assert.equal(await costo(), 300)
   await cancelar(segunda.compra_id)
@@ -850,6 +853,11 @@ test('Cierre de caja conserva efectivo y resultados indeterminados en su foto pe
   const producto = await api('/productos', { method: 'POST', status: 201, body: {
     nombre: 'Artículo sintético de cierre', precio_venta: 500, precio_compra: 100, stock: 3
   } })
+  await api('/productos/' + producto.id, { method: 'PUT', body: {
+    nombre: 'Artículo sintético editado', precio_venta: 500
+  } })
+  const antes = (await api('/dashboard')).resumen
+  db.prepare("INSERT INTO ventas (tipo_pago, estado, total, creado_en) VALUES ('efectivo', 'completada', 100, '1998-12-01')").run()
   const venta = await api('/ventas', { method: 'POST', status: 201, body: {
     tipo_pago: 'efectivo', items: [{ producto_id: producto.id, cantidad: 1, precio_unitario: 500 }]
   } })
@@ -858,6 +866,18 @@ test('Cierre de caja conserva efectivo y resultados indeterminados en su foto pe
   const ruta = '/caja/' + caja.id
   const costoVenta = db.prepare('UPDATE detalle_venta SET precio_compra_unitario = ? WHERE venta_id = ?')
   const costoConsumo = db.prepare('UPDATE consumo_propio SET precio_compra_unitario = ? WHERE caja_id = ?')
+  assert.deepEqual(db.prepare('SELECT precio_compra_unitario, cantidad_base FROM detalle_venta WHERE venta_id = ?').get(venta.venta_id),
+    { precio_compra_unitario: 100, cantidad_base: 1 })
+  const vigenteCompleto = (await api(ruta)).indicadores
+  assert.equal(vigenteCompleto.resultado_despues_consumo, 250)
+  assert.equal(vigenteCompleto.cobros_incompletos, false)
+  const despues = (await api('/dashboard')).resumen
+  assert.equal(despues.lineas_costo_indeterminado, antes.lineas_costo_indeterminado)
+  assert.equal(despues.consumos_costo_indeterminado, antes.consumos_costo_indeterminado)
+  assert.equal(despues.costo_mercaderia_conocido - antes.costo_mercaderia_conocido, 100)
+  const historico = await api('/reportes/ventas?fecha_desde=1998-12-01&fecha_hasta=1998-12-01')
+  assert.equal(historico.resumen.costo_mercaderia, null)
+  assert.equal(historico.resumen.cobros_incompletos, true)
   // Reproducir una caja con filas heredadas sin costo en SQLite sintético.
   assert.equal(costoConsumo.run(null, caja.id).changes, 1)
   const soloConsumo = (await api(ruta)).indicadores
@@ -865,6 +885,9 @@ test('Cierre de caja conserva efectivo y resultados indeterminados en su foto pe
   assert.equal(soloConsumo.resultado_operativo_simplificado, 350)
   assert.equal(soloConsumo.resultado_despues_consumo, null)
   assert.equal(costoVenta.run(0, venta.venta_id).changes, 1)
+  const conFaltantes = (await api('/dashboard')).resumen
+  assert.equal(conFaltantes.lineas_costo_indeterminado, antes.lineas_costo_indeterminado + 1)
+  assert.equal(conFaltantes.resultado_despues_consumo, null)
 
   const cierre = await api(ruta + '/cerrar', { method: 'PATCH', body: { monto_final: 1440 } })
   assert.equal(cierre.esperado, 1450)

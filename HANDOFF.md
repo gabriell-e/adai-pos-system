@@ -1,5 +1,23 @@
 # Adai POS System — HANDOFF
 
+## Corrección local de costos y cierres
+
+- En una base sintética, editar una ficha con un PUT sin costo borraba el
+  costo del producto y de su presentación individual. La siguiente venta
+  guardaba un costo nulo. Se preservan ambos valores y su origen cuando se
+  omite el costo. El cero explícito sigue representando costo desconocido.
+- Dashboard y Caja comparten el cálculo de costos históricos. En Caja, las
+  ventas antiguas sin sesión ya no disparan la alerta de cobros de sesiones
+  nuevas. Las fotos guardadas conservan sus indicadores.
+- Pasaron cinco escenarios dirigidos de API, el recorrido de Edge, lint y
+  build. Se revisaron visualmente «Ganancia» y las advertencias desplegables
+  en Dashboard y Caja.
+- Sin copia posterior al despliegue, falta verificar qué filas afectaron el
+  2 de diciembre. Antes de plantear una reparación, cotejar el detalle
+  guardado, la cantidad base y evidencia fechada que acredite el costo
+  vigente al operar. Las fichas actuales y los movimientos de stock por
+  sí solos no lo acreditan. Producción y cierres persistidos intactos.
+
 ## Producción — 30/11/2026 a las 04:32:21 (Paraguay)
 
 - Se instaló el commit `936dee3b9f1593ccea1c7216558a393d62a35cc6`

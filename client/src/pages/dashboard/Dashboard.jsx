@@ -32,7 +32,7 @@ const Stat = ({ label, valor, sub, color = 'text-gray-800', grande = false }) =>
 // El mismo cuadro se reutiliza para la ganancia neta: cambian los rubros y la
 // cuenta. Ahí las líneas que se restan van en negativo, para que se vea la
 // cuenta completa y no solo el resultado.
-const StatDesglose = ({ titulo, lineas, total, vacio = 'Sin datos', totalClase = 'text-gray-800' }) => {
+const StatDesglose = ({ titulo, lineas, total, vacio = 'Sin datos', totalClase = 'text-gray-800', etiquetaTotal = 'Total' }) => {
   const conDatos = lineas.filter(l => l.monto !== 0)
   return (
     <div className="bg-white rounded-xl shadow-sm p-5">
@@ -48,7 +48,7 @@ const StatDesglose = ({ titulo, lineas, total, vacio = 'Sin datos', totalClase =
         ))}
       </div>
       <div className="flex items-center justify-between border-t mt-2 pt-2">
-        <span className="text-sm text-gray-500">Total</span>
+        <span className="text-sm text-gray-500">{etiquetaTotal}</span>
         <span className={`font-bold ${totalClase}`}>{montoVisible(total)}</span>
       </div>
     </div>
@@ -260,7 +260,7 @@ const Dashboard = () => {
         <StatPagos lineas={pagos} total={resumen?.total_cobrado ?? 0} />
         <Stat label="Deuda de ventas de hoy" valor={formatGs(fiadoPendiente)}
           color={fiadoPendiente > 0 ? 'text-amber-600' : 'text-gray-800'} />
-        {esAdmin && resumen && <StatDesglose titulo="Resultado de hoy" total={resultadoHoy}
+        {esAdmin && resumen && <StatDesglose titulo="Resultado de hoy" total={resultadoHoy} etiquetaTotal="Ganancia"
           totalClase={colorResultado(resultadoHoy)} vacio="Sin movimientos hoy" lineas={[
             rubro('ventas', 'Ventas', resumen.ventas_netas, 'text-emerald-600'),
             rubro('costos', '(-) Costos', deducir(visualHoy?.costo_mercaderia), 'text-red-600'),

@@ -1,6 +1,6 @@
 import { formatGs } from '../../utils/moneda'
 import useOperacion from '../../api/useOperacion'
-import IndicadoresFinancieros from '../../components/IndicadoresFinancieros'
+import IndicadoresFinancieros, { DetallesCierre } from '../../components/IndicadoresFinancieros'
 import { useState, useEffect } from 'react'
 import api from '../../api/axios'
 import { useAuth } from '../../context/AuthContext'
@@ -208,7 +208,8 @@ const Caja = () => {
               </div>
             )}
 
-            {cierreDatos?.indicadores && <IndicadoresFinancieros datos={cierreDatos.indicadores} />}
+            {cierreDatos?.indicadores && <IndicadoresFinancieros datos={cierreDatos.indicadores} cierre />}
+            {cierreDatos?.legado && <DetallesCierre legado />}
       {cierreDatos && (
             <div className="bg-white rounded-xl shadow-sm p-6 border-2 border-emerald-200">
               <h3 className="font-semibold text-gray-800 mb-4">Resumen del día</h3>
@@ -310,6 +311,7 @@ const Caja = () => {
                   </div>
                 ))}
               </div>
+              <DetallesCierre datos={detalle.indicadores} legado={detalle.legado} />
 
               {/* Resumen por tipo de pago */}
               {detalle.resumen?.length > 0 && (
