@@ -217,8 +217,17 @@ async function aplicar(instalacion, etapa, codigo, datos, fase) {
       exigir(!db.prepare("SELECT 1 FROM caja WHERE estado = 'abierta'").get(), 'Cerrá la caja con la versión anterior')
       await db.backup(final)
     } finally { db.close() }
+    // El backup puede heredar el modo WAL. SQLite consolida el destino antes
+    // de que la verificación de solo lectura pueda dejar archivos laterales.
+    const respaldo = new Database(final, { fileMustExist: true })
+    try {
+      exigir(respaldo.pragma('journal_mode = DELETE', { simple: true }) === 'delete',
+        'No se pudo consolidar el respaldo final en un solo archivo')
+    } finally { respaldo.close() }
     recuperacion.sincronizar(final)
     recuperacion.verificar(final)
+    exigir(!['-wal', '-shm', '-journal'].some(sufijo => existe(final + sufijo)),
+      'El respaldo final verificado debe ser autónomo')
     fase('respaldo final verificado', { respaldo: final })
     const resultado = ensayo(codigo, final, etapa)
     fase('conciliación evaluada', { ensayo: resultado.informe, estado: resultado.estado })

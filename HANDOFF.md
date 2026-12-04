@@ -1,5 +1,15 @@
 # Adai POS System — HANDOFF
 
+## Respaldo autónomo de Apply
+
+- Apply consolida el respaldo final en modo SQLite `DELETE` antes de
+  verificarlo y exige que quede en un solo archivo. El WAL de origen se
+  incorpora mediante la API de backup de SQLite.
+- La regresión reprodujo el rechazo del ensayo con una escritura
+  confirmada todavía en el WAL. En instalaciones aisladas, Apply
+  confirmó la actualización y Recover repuso la versión anterior tras
+  un corte. Ambos conservaron esa escritura.
+
 ## Mantenimiento de catálogo y venta
 
 - Productos y presentaciones permiten confirmar un costo cero. Las nuevas

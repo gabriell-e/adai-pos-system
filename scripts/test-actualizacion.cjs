@@ -33,6 +33,38 @@ function base(ejecutarConsulta) {
   try { return ejecutarConsulta(db) } finally { db.close() }
 }
 
+function dejarCambioEnWal() {
+  base(db => db.prepare('UPDATE clientes SET telefono = NULL').run())
+  const programa = `
+    const DB = require(process.argv[1])
+    const db = new DB(process.argv[2], { fileMustExist: true })
+    if (db.pragma('journal_mode = WAL', { simple: true }) !== 'wal') process.exit(2)
+    db.pragma('wal_autocheckpoint = 0')
+    db.prepare("UPDATE clientes SET telefono = '123456'").run()
+    process.exit(0)
+  `
+  const resultado = spawnSync(process.execPath, ['-e', programa, require.resolve('../server/node_modules/better-sqlite3'), archivo],
+    { encoding: 'utf8', windowsHide: true })
+  assert.equal(resultado.status, 0, resultado.stderr || resultado.error?.message)
+  assert.ok(fs.statSync(archivo + '-wal').size > 32)
+  const soloArchivo = path.join(raiz, 'sin-wal-' + process.hrtime.bigint() + '.db')
+  fs.copyFileSync(archivo, soloArchivo)
+  const copia = new Database(soloArchivo, { fileMustExist: true })
+  try { assert.equal(copia.prepare('SELECT telefono FROM clientes').pluck().get(), null) } finally { copia.close() }
+}
+
+function comprobarRespaldoFinal(etapa) {
+  const final = path.join(etapa, 'respaldo-final.db')
+  assert.ok(fs.existsSync(final))
+  const respaldo = new Database(final, { readonly: true, fileMustExist: true })
+  try {
+    assert.equal(respaldo.pragma('journal_mode', { simple: true }), 'delete')
+    assert.equal(respaldo.pragma('integrity_check', { simple: true }), 'ok')
+    assert.equal(respaldo.prepare('SELECT telefono FROM clientes').pluck().get(), '123456')
+  } finally { respaldo.close() }
+  for (const sufijo of ['-wal', '-shm', '-journal']) assert.equal(fs.existsSync(final + sufijo), false)
+}
+
 function preparar() {
   const etapa = fs.mkdtempSync(path.join(raiz, '.adai-actualizacion-'))
   dependencias.forEach((nombre, i) =>
@@ -239,8 +271,10 @@ test('Apply revierte si el build servido carece de un recurso válido', async ()
 test('Recover repone una actualización interrumpida después del ping controlado', async () => {
   const etapa = preparar()
   fs.symlinkSync(codigo, path.join(etapa, 'version'), process.platform === 'win32' ? 'junction' : 'dir')
+  dejarCambioEnWal()
   const resultado = await invocar(etapa, candidato, 'Apply', 'controles HTTP aprobados')
   assert.equal(resultado.codigoSalida, 85, resultado.stderr)
+  comprobarRespaldoFinal(etapa)
   assert.equal(fs.existsSync(activa), true)
   assert.equal(git('rev-parse', 'HEAD'), candidato)
   // El candidato termina al perder el canal y su reserva queda disponible.
@@ -254,20 +288,23 @@ test('Recover repone una actualización interrumpida después del ping controlad
   assert.equal(git('rev-parse', 'HEAD'), origen)
   assert.equal(fs.existsSync(activa), false)
   assert.equal(base(db => db.prepare('SELECT nombre FROM clientes').pluck().get()), sintesis)
+  assert.equal(base(db => db.prepare('SELECT telefono FROM clientes').pluck().get()), '123456')
 })
 
 test('Apply confirma después del ping y del build y protege datos nuevos', async () => {
+  dejarCambioEnWal()
   const resultado = await invocarPublico('Apply', '-Confirmar', candidato)
   const informe = JSON.parse(fs.readFileSync(resultado.informe, 'utf8'))
   pidPrueba = informe.fases.find(p => p.nombre === 'arranque controlado')?.pid
   assert.equal(resultado.estado, 'confirmada', informe.error)
   const etapa = path.dirname(resultado.informe)
   assert.ok(informe.fases.some(p => p.nombre === 'controles HTTP aprobados'))
-  assert.ok(fs.existsSync(path.join(etapa, 'respaldo-final.db')))
+  comprobarRespaldoFinal(etapa)
   assert.ok(fs.existsSync(path.join(etapa, 'diario-confirmado.json')))
   assert.equal(git('rev-parse', 'HEAD'), candidato)
   const ping = await fetch('http://127.0.0.1:' + configuracion.PORT + '/api/ping')
   assert.equal(ping.status, 200)
+  assert.equal(base(db => db.prepare('SELECT telefono FROM clientes').pluck().get()), '123456')
   base(db => db.prepare('INSERT INTO clientes (nombre) VALUES (?)').run('Operación posterior'))
   await assert.rejects(ejecutar('Recover', instalacion, '-', undefined, origen), /No hay una actualización pendiente/)
   assert.equal(base(db => db.prepare('SELECT COUNT(*) FROM clientes').pluck().get()), 2)
