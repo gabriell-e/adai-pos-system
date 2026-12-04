@@ -9,7 +9,8 @@ const cantidadHistorica = `COALESCE(dv.cantidad_base, CASE
       AND m.tipo = 'salida' AND m.producto_id = dv.producto_id)
 END)`
 const positivo = campo => `(typeof(${campo}) IN ('integer', 'real') AND ${campo} > 0 AND ${campo} < 1e999)`
-const costoHistorico = `(CASE WHEN ${positivo('dv.precio_compra_unitario')} AND ${positivo(cantidadHistorica)}
+const costoValido = (campo, confirmado) => `(${positivo(campo)} OR (${confirmado} = 1 AND ${campo} IS 0))`
+const costoHistorico = `(CASE WHEN ${costoValido('dv.precio_compra_unitario', 'dv.costo_cero_confirmado')} AND ${positivo(cantidadHistorica)}
   THEN dv.precio_compra_unitario * (${cantidadHistorica}) END)`
 
 const rango = (alias, desde, hasta) => ({
@@ -46,7 +47,7 @@ const resumenFinanciero = ({ desde, hasta, cajaId, where, params, segmentado = f
     SELECT COALESCE(SUM(g.monto),0) AS total, COUNT(*) AS cantidad FROM gastos g
     WHERE g.estado = 'registrado' AND ${periodoGastos.sql} ${cajaId == null ? '' : 'AND g.caja_id = ?'}
   `).get(...periodoGastos.args, ...[cajaId].filter(x => x != null))
-  const consumoValido = `${positivo('c.precio_compra_unitario')} AND ${positivo('c.cantidad')}`
+  const consumoValido = `${costoValido('c.precio_compra_unitario', 'c.costo_cero_confirmado')} AND ${positivo('c.cantidad')}`
   const consumo = segmentado ? null : db.prepare(`
     SELECT COALESCE(SUM(c.precio_compra_unitario * c.cantidad) FILTER (WHERE ${consumoValido}),0) AS conocido,
       COUNT(*) FILTER (WHERE NOT (${consumoValido})) AS faltantes
@@ -93,4 +94,4 @@ const efectivoEsperado = (inicial, movimientos) => inicial + movimientos.reduce(
   return total + (['gasto', 'reembolso', 'retiro'].includes(m.tipo) ? -m.monto : m.monto)
 }, 0)
 
-module.exports = { rango, positivo, costoHistorico, cantidadHistorica, resumenFinanciero, efectivoEsperado }
+module.exports = { rango, positivo, costoValido, costoHistorico, cantidadHistorica, resumenFinanciero, efectivoEsperado }

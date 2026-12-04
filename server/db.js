@@ -330,6 +330,9 @@ const inicializar = db => db.transaction(() => {
   `)
 
   agregarColumna(db, 'configuracion', 'factura_hasta', 'INTEGER')
+  for (const tabla of ['productos', 'presentaciones_producto', 'detalle_venta', 'consumo_propio'])
+    agregarColumna(db, tabla, 'costo_cero_confirmado', 'INTEGER NOT NULL DEFAULT 0 CHECK (costo_cero_confirmado IN (0, 1))')
+
   agregarColumna(db, 'productos', 'costo_origen_compra', 'INTEGER REFERENCES compras(id)')
   agregarColumna(db, 'presentaciones_producto', 'costo_origen_compra', 'INTEGER REFERENCES compras(id)')
   db.exec(`

@@ -248,7 +248,7 @@ const crear = (req, res) => {
         let productoId = item.producto_id
         let presentacionId = item.presentation_id || null
         let unidadesPorPaquete = 1
-        let costoPresentacion = 0
+        let costoPresentacion = null
         let precioPresentacion
 
         // Si se especificó presentation_id, resolver desde la presentación
@@ -266,7 +266,8 @@ const crear = (req, res) => {
           productoId = pres.producto_id
           precioPresentacion = pres.precio_venta
           unidadesPorPaquete = pres.unidades_por_paquete
-          costoPresentacion = pres.precio_compra / pres.unidades_por_paquete
+          costoPresentacion = (pres.precio_compra > 0 || pres.costo_cero_confirmado && pres.precio_compra === 0)
+            ? pres.precio_compra / pres.unidades_por_paquete : null
 
         }
 
@@ -279,14 +280,15 @@ const crear = (req, res) => {
             throw new Error(`Producto ID ${item.producto_id} no encontrado o inactivo`)
 
           const presDefecto = db.prepare(`
-            SELECT id, unidades_por_paquete, precio_compra, precio_venta FROM presentaciones_producto
+            SELECT id, unidades_por_paquete, precio_compra, costo_cero_confirmado, precio_venta FROM presentaciones_producto
             WHERE producto_id = ? AND es_venta_defecto = 1 LIMIT 1
           `).get(producto.id)
           if (presDefecto) {
             presentacionId = presDefecto.id
             precioPresentacion = presDefecto.precio_venta
             unidadesPorPaquete = presDefecto.unidades_por_paquete
-            costoPresentacion = presDefecto.precio_compra / presDefecto.unidades_por_paquete
+            costoPresentacion = (presDefecto.precio_compra > 0 || presDefecto.costo_cero_confirmado && presDefecto.precio_compra === 0)
+              ? presDefecto.precio_compra / presDefecto.unidades_por_paquete : null
           }
 
 
@@ -301,7 +303,8 @@ const crear = (req, res) => {
           throw new Error('La presentación tiene un factor de conversión inválido')
 
         // Una sola existencia valorada al último costo por unidad de inventario.
-        const costoUnitarioBase = producto.precio_compra > 0 ? producto.precio_compra : costoPresentacion
+        const costoUnitarioBase = (producto.precio_compra > 0 || producto.costo_cero_confirmado && producto.precio_compra === 0)
+          ? producto.precio_compra : costoPresentacion
         const precioUnitario = precioPresentacion || producto.precio_venta
         if (item.precio_unitario !== precioUnitario)
           throw new Error(`El precio de "${producto.nombre}" cambió. Actualizá el carrito.`)
@@ -328,7 +331,7 @@ const crear = (req, res) => {
           cantidad:                 item.cantidad,
           unidades_por_paquete:     unidadesPorPaquete,
           precio_unitario:          precioUnitario,
-          precio_compra_unitario:   costoUnitarioBase > 0 ? costoUnitarioBase : null,
+          precio_compra_unitario:   Number.isFinite(costoUnitarioBase) ? costoUnitarioBase : null,
           tasa_iva:                 producto.tasa_iva,
           monto_iva:                iva,
           subtotal
@@ -405,8 +408,8 @@ const crear = (req, res) => {
       const stmtDetalle = db.prepare(`
         INSERT INTO detalle_venta
           (venta_id, producto_id, presentacion_id, cantidad, precio_unitario,
-          tasa_iva, monto_iva, subtotal, precio_compra_unitario, cantidad_base)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          tasa_iva, monto_iva, subtotal, precio_compra_unitario, cantidad_base, costo_cero_confirmado)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
       const stmtMovimiento = db.prepare(`
         INSERT INTO movimientos_stock
@@ -418,7 +421,7 @@ const crear = (req, res) => {
         const unidadesBase = item.cantidad * item.unidades_por_paquete
         stmtDetalle.run(
           venta_id, item.producto_id, item.presentacion_id, item.cantidad,
-          item.precio_unitario, item.tasa_iva, item.monto_iva, item.subtotal, item.precio_compra_unitario, unidadesBase
+          item.precio_unitario, item.tasa_iva, item.monto_iva, item.subtotal, item.precio_compra_unitario, unidadesBase, Number(item.precio_compra_unitario === 0)
         )
         descontarStock(item.producto_id, unidadesBase)
         stmtMovimiento.run(item.producto_id, usuario_id, unidadesBase, venta_id, ahora())

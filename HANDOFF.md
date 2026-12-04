@@ -1,5 +1,20 @@
 # Adai POS System — HANDOFF
 
+## Mantenimiento de catálogo y venta
+
+- Productos y presentaciones permiten confirmar un costo cero. Las nuevas
+  ventas y retiros guardan la confirmación con su costo. Los ceros
+  históricos sin confirmación siguen indeterminados y los cierres
+  persistidos conservan sus datos.
+- Nueva Venta reconoce ráfagas de teclado con Enter fuera de campos
+  editables. Los códigos desconocidos permiten asociar, crear, editar y
+  configurar presentaciones con los formularios de Productos, conservando
+  el carrito. Edge verificó el flujo con teclado simulado. Queda pendiente
+  comprobar el lector físico y su cadencia.
+- Seis regresiones de API, Edge, lint y build verificados. La migración
+  ensayada sobre una copia del respaldo del 3 de diciembre tuvo cero
+  diferencias inesperadas y rollback verificado.
+
 ## Corrección local de costos y cierres
 
 - En una base sintética, editar una ficha con un PUT sin costo borraba el
@@ -12,11 +27,15 @@
 - Pasaron cinco escenarios dirigidos de API, el recorrido de Edge, lint y
   build. Se revisaron visualmente «Ganancia» y las advertencias desplegables
   en Dashboard y Caja.
-- Sin copia posterior al despliegue, falta verificar qué filas afectaron el
-  2 de diciembre. Antes de plantear una reparación, cotejar el detalle
-  guardado, la cantidad base y evidencia fechada que acredite el costo
-  vigente al operar. Las fichas actuales y los movimientos de stock por
-  sí solos no lo acreditan. Producción y cierres persistidos intactos.
+- El respaldo del 3 de diciembre y el snapshot previo confirmaron otra
+  causa para el incidente: el único producto afectado ya tenía costo cero
+  antes del despliegue, tanto en ficha como en presentación. Se vendió
+  dos veces el 30 de noviembre y dos el 2 de diciembre. El día 3 no se
+  vendió. Los cálculos de ambas versiones coinciden para esos importes.
+- Los respaldos acreditan la cantidad de las cuatro líneas. No contienen
+  compras ni evidencia de costo para recuperarlas. Los mismos siete
+  productos activos conservaban costo base cero en ambos respaldos.
+  No hubo cambios de código ni escrituras en datos o cierres.
 
 ## Producción — 30/11/2026 a las 04:32:21 (Paraguay)
 

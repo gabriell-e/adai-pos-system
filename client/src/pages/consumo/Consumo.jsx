@@ -135,7 +135,8 @@ const Consumo = () => {
   // venta, asi que la plata que salio de la caja es la que costo comprar esos
   // productos. Antes se multiplicaba por el precio de venta y el numero no
   // cuadraba con el del dashboard, que ya usa costo.
-  const costo = (lista) => lista.reduce((acc, c) => acc + (c.producto_precio_compra || 0) * c.cantidad, 0)
+  const costo = lista => lista.some(c => c.producto_precio_compra == null) ? null
+    : lista.reduce((acc, c) => acc + c.producto_precio_compra * c.cantidad, 0)
 
   const consumosFiltrados = filtrarPorPeriodo(consumos, filtroFecha)
 
@@ -310,7 +311,7 @@ const Consumo = () => {
                       <td className="px-4 py-3 text-center">{formatCantidad(c)}</td>
                       <td className="px-4 py-3 text-right text-gray-600">{formatGs(c.producto_precio_compra)}</td>
                       <td className="px-4 py-3 text-right font-medium text-red-600">
-                        {formatGs((c.producto_precio_compra || 0) * c.cantidad)}
+                        {formatGs(costo([c]))}
                       </td>
                       <td className="px-4 py-3 text-gray-500">{c.motivo || <span className="text-gray-300">—</span>}</td>
                       <td className="px-4 py-3 text-gray-500 text-xs">{c.creado_en}</td>

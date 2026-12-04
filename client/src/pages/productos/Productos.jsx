@@ -7,7 +7,20 @@ import { buscarProductos } from '../../utils/buscar'
 import { numeroDecimal } from '../../utils/validar'
 
 
-const Productos = () => {
+const formularioProducto = (producto, codigo = '') => ({
+  nombre: producto?.nombre ?? '',
+  codigo_barras: producto?.codigo_barras || codigo,
+  precio_compra: producto?.precio_compra ?? '',
+  costo_cero_confirmado: Boolean(producto?.costo_cero_confirmado),
+  precio_venta: producto?.precio_venta ?? '',
+  stock: producto?.stock ?? '',
+  stock_minimo: producto?.stock_minimo ?? '5',
+  categoria_id: producto?.categoria_id ?? '',
+  tasa_iva: producto?.tasa_iva ?? '10',
+  unidad: producto?.unidad || 'unidad'
+})
+
+const Productos = ({ gestion, onCerrar, onGuardado }) => {
   const { usuario } = useAuth()
   const esAdmin = usuario?.rol === 'admin'
   const [productos, setProductos]     = useState([])
@@ -15,24 +28,20 @@ const Productos = () => {
   const [cargando, setCargando]       = useState(true)
   const [busqueda, setBusqueda]       = useState('')
   const [filtroCategoria, setFiltroCategoria] = useState('')
-  const [modal, setModal]             = useState(false)
-  const [editando, setEditando]       = useState(null)
+  const [modal, setModal]             = useState(Boolean(gestion && !gestion.presentaciones))
+  const [editando, setEditando]       = useState(gestion?.producto ?? null)
   const [error, setError]             = useState('')
-  const [form, setForm]               = useState({
-    nombre: '', codigo_barras: '', precio_compra: '',
-    precio_venta: '', stock: '', stock_minimo: '5',
-    categoria_id: '', tasa_iva: '10', unidad: 'unidad'
-  })
+  const [form, setForm] = useState(() => formularioProducto(gestion?.producto, gestion?.codigo))
 
   // Estado para el modal de presentaciones
-  const [modalPres, setModalPres]       = useState(false)
-  const [productoPres, setProductoPres] = useState(null)
-  const [presentaciones, setPresentaciones] = useState([])
+  const [modalPres, setModalPres]       = useState(Boolean(gestion?.presentaciones))
+  const [productoPres, setProductoPres] = useState(gestion?.presentaciones ? gestion.producto : null)
+  const [presentaciones, setPresentaciones] = useState(gestion?.producto?.presentaciones ?? [])
   const [editandoPres, setEditandoPres] = useState(null)
   const [formPres, setFormPres]         = useState({
     nombre: '', unidades_por_paquete: '1',
     precio_venta: '', precio_compra: '',
-    codigo_barras: '', es_venta_defecto: false, es_compra_defecto: false
+    codigo_barras: gestion?.presentaciones ? gestion.codigo : '', es_venta_defecto: false, es_compra_defecto: false
   })
   const [errorPres, setErrorPres]       = useState('')
 
@@ -49,27 +58,8 @@ const Productos = () => {
   useEffect(() => { cargarDatos() }, [cargarDatos])
 
   const abrirModal = (producto = null) => {
-    if (producto) {
-      setEditando(producto)
-      setForm({
-        nombre:        producto.nombre,
-        codigo_barras: producto.codigo_barras || '',
-        precio_compra: producto.precio_compra,
-        precio_venta:  producto.precio_venta,
-        stock:         producto.stock,
-        stock_minimo:  producto.stock_minimo,
-        categoria_id:  producto.categoria_id || '',
-        tasa_iva:      producto.tasa_iva,
-        unidad:        producto.unidad || 'unidad'
-      })
-    } else {
-      setEditando(null)
-      setForm({
-        nombre: '', codigo_barras: '', precio_compra: '',
-        precio_venta: '', stock: '', stock_minimo: '5',
-        categoria_id: '', tasa_iva: '10', unidad: 'unidad'
-      })
-    }
+    setEditando(producto)
+    setForm(formularioProducto(producto))
     setError('')
     setModal(true)
   }
@@ -88,6 +78,7 @@ const Productos = () => {
         nombre:        form.nombre,
         codigo_barras: form.codigo_barras || null,
         precio_compra: Number(form.precio_compra) || 0,
+        ...(!Number(form.precio_compra) && { costo_cero_confirmado: Boolean(form.costo_cero_confirmado) }),
         precio_venta:  Number(form.precio_venta),
         stock:         Number(form.stock) || 0,
         stock_minimo:  Number(form.stock_minimo) || 0,
@@ -105,6 +96,7 @@ const Productos = () => {
           const { data } = await api.post('/productos', payload)
           producto = { ...payload, ...data }
         }
+        if (gestion && !continuar) { await onGuardado(producto.id); return }
         await cargarDatos()
         cerrarModal()
         if (continuar && producto?.id) await abrirModalPres(producto)
@@ -117,6 +109,7 @@ const Productos = () => {
     if (!confirm('¿Desactivar este producto?')) return
     try {
       await api.delete(`/productos/${id}`)
+      if (gestion) { await onGuardado(productoPres.id); return }
       await cargarDatos()
     } catch (err) {
       alert(err.response?.data?.error || 'Error al desactivar')
@@ -167,6 +160,7 @@ const Productos = () => {
       unidades_por_paquete: String(pres.unidades_por_paquete),
       precio_venta: String(pres.precio_venta),
       precio_compra: String(pres.precio_compra),
+      costo_cero_confirmado: Boolean(pres.costo_cero_confirmado),
       codigo_barras: pres.codigo_barras || '',
       es_venta_defecto: Boolean(pres.es_venta_defecto),
       es_compra_defecto: Boolean(pres.es_compra_defecto)
@@ -182,6 +176,7 @@ const Productos = () => {
       unidades_por_paquete: Number(formPres.unidades_por_paquete),
       precio_venta: Number(formPres.precio_venta) || 0,
       precio_compra: Number(formPres.precio_compra) || 0,
+      ...(!Number(formPres.precio_compra) && { costo_cero_confirmado: Boolean(formPres.costo_cero_confirmado) }),
       codigo_barras: formPres.codigo_barras || null,
       es_venta_defecto: formPres.es_venta_defecto,
       es_compra_defecto: formPres.es_compra_defecto
@@ -196,6 +191,7 @@ const Productos = () => {
       } else {
         await api.post(`/productos/${productoPres.id}/presentaciones`, payload)
       }
+      if (gestion) { await onGuardado(productoPres.id); return }
       const { data } = await api.get(`/productos/${productoPres.id}/presentaciones`)
       setPresentaciones(data)
       setEditandoPres(null)
@@ -215,6 +211,7 @@ const Productos = () => {
     try {
       await api.delete(`/productos/${productoPres.id}/presentaciones/${presId}`)
       setPresentaciones(prev => prev.filter(p => p.id !== presId))
+      if (gestion) { await onGuardado(productoPres.id); return }
       await cargarDatos()
     } catch (err) {
       alert(err.response?.data?.error || 'Error al eliminar')
@@ -231,7 +228,7 @@ const Productos = () => {
     ? buscarProductos(porCategoria, busqueda)
     : porCategoria
 
-  if (cargando) return (
+  if (cargando && !gestion) return (
     <div className="flex justify-center items-center h-64">
       <p className="text-gray-400">Cargando productos...</p>
     </div>
@@ -239,6 +236,7 @@ const Productos = () => {
 
   return (
     <div>
+      {!gestion && <>
       {/* Encabezado */}
       <div className="flex items-center justify-between mb-6">
         <div>
@@ -375,16 +373,17 @@ const Productos = () => {
         </table>
       </div>
 
+      </>}
       {/* Modal */}
       {modal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 px-4">
+        <div role="dialog" aria-modal="true" className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 px-4">
           <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg">
 
             <div className="flex items-center justify-between px-6 py-4 border-b">
               <h2 className="text-lg font-semibold text-gray-800">
                 {editando ? 'Editar producto' : 'Nuevo producto'}
               </h2>
-              <button onClick={cerrarModal} className="text-gray-400 hover:text-gray-600 text-xl">✕</button>
+              <button onClick={onCerrar ?? cerrarModal} className="text-gray-400 hover:text-gray-600 text-xl">✕</button>
             </div>
 
             <form onSubmit={handleSubmit} className="px-6 py-4 space-y-4">
@@ -421,6 +420,11 @@ const Productos = () => {
                     className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     required
                   />
+                      {!Number(form.precio_compra) && <label className="mt-1 flex items-center gap-2 text-sm">
+                        <input type="checkbox" checked={Boolean(form.costo_cero_confirmado)}
+                          onChange={e => setForm({ ...form, costo_cero_confirmado: e.target.checked })} />
+                        Confirmar costo cero
+                      </label>}
                 </div>
 
                 <div>
@@ -508,7 +512,7 @@ const Productos = () => {
               <div className="flex flex-wrap justify-end gap-3 pt-2">
                 <button
                   type="button"
-                  onClick={cerrarModal}
+                  onClick={onCerrar ?? cerrarModal}
                   className="px-4 py-2 text-sm text-gray-600 hover:text-gray-800 font-medium"
                 >
                   Cancelar
@@ -534,14 +538,14 @@ const Productos = () => {
 
       {/* Modal presentaciones */}
       {modalPres && productoPres && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 px-4">
+        <div role="dialog" aria-modal="true" className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 px-4">
           <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg max-h-[90vh] overflow-y-auto">
 
             <div className="flex items-center justify-between px-6 py-4 border-b sticky top-0 bg-white">
               <h2 className="text-lg font-semibold text-gray-800">
                 Presentaciones · {productoPres.nombre}
               </h2>
-              <button onClick={cerrarModalPres} className="text-gray-400 hover:text-gray-600 text-xl">✕</button>
+              <button onClick={onCerrar ?? cerrarModalPres} className="text-gray-400 hover:text-gray-600 text-xl">✕</button>
             </div>
 
             <div className="px-6 py-4 space-y-4">
@@ -667,6 +671,11 @@ const Productos = () => {
                         onChange={e => setFormPres({ ...formPres, precio_compra: numeroDecimal(e.target.value) })}
                         className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
                       />
+                      {!Number(formPres.precio_compra) && <label className="mt-1 flex items-center gap-2 text-sm">
+                        <input type="checkbox" checked={Boolean(formPres.costo_cero_confirmado)}
+                          onChange={e => setFormPres({ ...formPres, costo_cero_confirmado: e.target.checked })} />
+                        Confirmar costo cero
+                      </label>}
                     </div>
                     <div className="col-span-2 flex gap-4">
                       <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">

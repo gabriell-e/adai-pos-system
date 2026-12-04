@@ -165,7 +165,7 @@ const registrarAjuste = (productoId, usuarioId, cantidad, motivo) => {
 
 const create = (req, res) => {
   const {
-    nombre, codigo_barras, precio_compra, precio_venta,
+    nombre, codigo_barras, precio_compra, precio_venta, costo_cero_confirmado,
     stock, stock_minimo, categoria_id, tasa_iva, unidad
   } = req.body ?? {}
 
@@ -184,8 +184,8 @@ const create = (req, res) => {
       const result = db.prepare(`
         INSERT INTO productos
           (nombre, codigo_barras, precio_compra, precio_venta,
-           stock, stock_minimo, categoria_id, tasa_iva, unidad, unidad_base)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           stock, stock_minimo, categoria_id, tasa_iva, unidad, unidad_base, costo_cero_confirmado)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         nombre.trim(),
         codigo_barras  || null,
@@ -196,7 +196,8 @@ const create = (req, res) => {
         categoria_id   || null,
         tasa_iva       ?? 10,
         unidad         || 'unidad',
-        unidad         || 'unidad'
+        unidad         || 'unidad',
+        Number(costo_cero_confirmado === true && !precio_compra)
       )
 
       const productoId = result.lastInsertRowid
@@ -205,9 +206,9 @@ const create = (req, res) => {
       db.prepare(`
         INSERT INTO presentaciones_producto
           (producto_id, nombre, unidades_por_paquete, precio_venta, precio_compra,
-           codigo_barras, es_venta_defecto, es_compra_defecto)
-        VALUES (?, ?, 1, ?, ?, ?, 1, 1)
-      `).run(productoId, 'Unidad', precio_venta, precio_compra || 0, codigo_barras || null)
+           codigo_barras, es_venta_defecto, es_compra_defecto, costo_cero_confirmado)
+        VALUES (?, ?, 1, ?, ?, ?, 1, 1, ?)
+      `).run(productoId, 'Unidad', precio_venta, precio_compra || 0, codigo_barras || null, Number(costo_cero_confirmado === true && !precio_compra))
 
       registrarAjuste(productoId, req.usuario.id, stock ?? 0, 'Stock inicial')
       return productoId
@@ -225,7 +226,7 @@ const create = (req, res) => {
 
 const update = (req, res) => {
   const {
-    nombre, codigo_barras, precio_compra, precio_venta,
+    nombre, codigo_barras, precio_compra, precio_venta, costo_cero_confirmado,
     stock, stock_minimo, categoria_id, tasa_iva, unidad, stock_esperado
   } = req.body ?? {}
 
@@ -260,6 +261,9 @@ const update = (req, res) => {
         UPDATE productos SET
           nombre = ?, codigo_barras = ?,
           costo_origen_compra = CASE WHEN ? IS NULL OR precio_compra IS ? THEN costo_origen_compra END,
+          costo_cero_confirmado = CASE
+            WHEN COALESCE(?, precio_compra) = 0 AND ? IS NOT NULL THEN ?
+            WHEN ? IS NULL OR precio_compra IS ? THEN costo_cero_confirmado ELSE 0 END,
           precio_compra = COALESCE(?, precio_compra),
           precio_venta = ?, stock = ?, stock_minimo = ?,
           categoria_id = ?, tasa_iva = ?, unidad = ?, unidad_base = ?
@@ -269,7 +273,8 @@ const update = (req, res) => {
         codigo_barras || null,
         precio_compra ?? null,
         precio_compra ?? null,
-        precio_compra ?? null,
+        precio_compra ?? null, costo_cero_confirmado == null ? null : Number(costo_cero_confirmado === true), Number(costo_cero_confirmado === true),
+        precio_compra ?? null, precio_compra ?? null, precio_compra ?? null,
         precio_venta,
         stock         ?? anterior.stock,
         stock_minimo  ?? 5,
@@ -286,9 +291,14 @@ const update = (req, res) => {
           UPDATE presentaciones_producto SET
             precio_venta = ?,
             costo_origen_compra = CASE WHEN ? IS NULL OR precio_compra IS ? THEN costo_origen_compra END,
-            precio_compra = COALESCE(?, precio_compra), codigo_barras = ?
+            costo_cero_confirmado = CASE
+            WHEN COALESCE(?, precio_compra) = 0 AND ? IS NOT NULL THEN ?
+            WHEN ? IS NULL OR precio_compra IS ? THEN costo_cero_confirmado ELSE 0 END,
+          precio_compra = COALESCE(?, precio_compra), codigo_barras = ?
           WHERE id = ?
-        `).run(precio_venta, precio_compra ?? null, precio_compra ?? null, precio_compra ?? null,
+        `).run(precio_venta, precio_compra ?? null, precio_compra ?? null,
+          precio_compra ?? null, costo_cero_confirmado == null ? null : Number(costo_cero_confirmado === true), Number(costo_cero_confirmado === true),
+          precio_compra ?? null, precio_compra ?? null, precio_compra ?? null,
           codigo_barras || null, presDefecto.id)
       }
 

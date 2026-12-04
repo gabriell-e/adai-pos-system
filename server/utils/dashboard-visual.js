@@ -1,13 +1,15 @@
 const { db } = require('../db')
-const { rango, positivo, cantidadHistorica } = require('./finanzas')
+const { rango, positivo, costoValido, cantidadHistorica } = require('./finanzas')
 
-const costoVisual = (historico, catalogo) => `CASE WHEN ${positivo(historico)} THEN ${historico}
-  WHEN ${positivo(catalogo)} THEN ${catalogo} END`
+const costoVisual = alias => `CASE
+  WHEN ${costoValido(alias + '.precio_compra_unitario', alias + '.costo_cero_confirmado')}
+    THEN ${alias}.precio_compra_unitario
+  WHEN ${positivo('p.precio_compra')} THEN p.precio_compra END`
 
 function consumoVisualPorDia(desde, hasta) {
   const periodo = rango('c', desde, hasta)
-  const valido = `${positivo('c.precio_compra_unitario')} AND ${positivo('c.cantidad')}`
-  const costo = costoVisual('c.precio_compra_unitario', 'p.precio_compra')
+  const valido = `${costoValido('c.precio_compra_unitario', 'c.costo_cero_confirmado')} AND ${positivo('c.cantidad')}`
+  const costo = costoVisual('c')
   return db.prepare(`
     SELECT date(c.creado_en) AS dia, SUM(c.cantidad) AS unidades,
       CASE WHEN COUNT(*) FILTER (WHERE NOT (${valido})) = 0
@@ -27,7 +29,7 @@ function totalesVisuales(resumen, desde, hasta, consumos) {
   let costo = resumen.costo_mercaderia
   if (costo == null) {
     const periodo = rango('v', desde, hasta)
-    const unitario = costoVisual('dv.precio_compra_unitario', 'p.precio_compra')
+    const unitario = costoVisual('dv')
     costo = db.prepare(`
       SELECT CASE WHEN COUNT(*) FILTER (WHERE NOT ${positivo(cantidadHistorica)} OR (${unitario}) IS NULL) = 0
         THEN SUM((${cantidadHistorica}) * (${unitario})) END

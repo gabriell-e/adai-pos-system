@@ -913,6 +913,31 @@ test('Cierre de caja conserva efectivo y resultados indeterminados en su foto pe
   await api(ruta + '/cerrar', { method: 'PATCH', status: 409, body: { monto_final: 1450 } })
 })
 
+test('Costo cero confirmado se conserva en venta, consumo y cierre', async () => {
+  const caja = await api('/caja/abrir', { method: 'POST', status: 201, body: { monto_inicial: 0 } })
+  const ficha = { nombre: 'Envase sintético', precio_venta: 500, precio_compra: 0, stock: 3 }
+  const p = await api('/productos', { method: 'POST', status: 201, body: ficha })
+  const ruta = '/productos/' + p.id
+  const pack = await api(ruta + '/presentaciones', { method: 'POST', status: 201, body: {
+    nombre: 'Dos envases', unidades_por_paquete: 2, precio_venta: 1000, precio_compra: 0, costo_cero_confirmado: true
+  } })
+  const v = await api('/ventas', { method: 'POST', status: 201, body: {
+    tipo_pago: 'efectivo', items: [{ producto_id: p.id, presentation_id: pack.id, cantidad: 1, precio_unitario: 1000 }]
+  } })
+  await api(ruta, { method: 'PUT', body: { nombre: ficha.nombre, precio_venta: 500, costo_cero_confirmado: true } })
+  const c = await api('/consumo', { method: 'POST', status: 201, body: { producto_id: p.id, cantidad: 1 } })
+  for (const [tabla, filtro, id] of [['detalle_venta', 'venta_id', v.venta_id], ['consumo_propio', 'id', c.id]]) {
+    assert.deepEqual(db.prepare(`SELECT precio_compra_unitario, costo_cero_confirmado FROM ${tabla} WHERE ${filtro}=?`).get(id),
+      { precio_compra_unitario: 0, costo_cero_confirmado: 1 })
+  }
+  await api(ruta, { method: 'PUT', body: { nombre: ficha.nombre, precio_venta: 500, precio_compra: 30 } })
+  const cierre = await api(`/caja/${caja.id}/cerrar`, { method: 'PATCH', body: { monto_final: 1000 } })
+  assert.equal(cierre.indicadores.costo_mercaderia, 0)
+  assert.equal(cierre.indicadores.costo_consumo_propio, 0)
+  assert.equal(cierre.indicadores.resultado_despues_consumo, 1000)
+  assert.deepEqual((await api('/caja/' + caja.id)).indicadores, cierre.indicadores)
+})
+
 test('Respaldo fallido, validación previa y restauración íntegra en la copia sintética', async () => {
   const carpeta = join(servidor, 'backups')
   const apartada = carpeta + '-test'

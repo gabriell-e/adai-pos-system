@@ -17,7 +17,7 @@ const getAllByProduct = (req, res) => {
 
 const create = (req, res) => {
   const {
-    nombre, unidades_por_paquete, precio_venta, precio_compra,
+    nombre, unidades_por_paquete, precio_venta, precio_compra, costo_cero_confirmado,
     codigo_barras, es_venta_defecto, es_compra_defecto
   } = req.body ?? {}
 
@@ -48,14 +48,15 @@ const create = (req, res) => {
       const result = db.prepare(`
         INSERT INTO presentaciones_producto
           (producto_id, nombre, unidades_por_paquete, precio_venta, precio_compra,
-           codigo_barras, es_venta_defecto, es_compra_defecto)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           codigo_barras, es_venta_defecto, es_compra_defecto, costo_cero_confirmado)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         req.params.productoId, nombre.trim(),
         unidades_por_paquete, precio_venta || 0, precio_compra || 0,
         codigo_barras || null,
         es_venta_defecto ? 1 : 0,
-        es_compra_defecto ? 1 : 0
+        es_compra_defecto ? 1 : 0,
+        Number(costo_cero_confirmado === true && !precio_compra)
       )
 
       return result.lastInsertRowid
@@ -73,7 +74,7 @@ const create = (req, res) => {
 
 const update = (req, res) => {
   const {
-    nombre, unidades_por_paquete, precio_venta, precio_compra,
+    nombre, unidades_por_paquete, precio_venta, precio_compra, costo_cero_confirmado,
     codigo_barras, es_venta_defecto, es_compra_defecto
   } = req.body ?? {}
 
@@ -114,7 +115,7 @@ const update = (req, res) => {
         UPDATE presentaciones_producto SET
           nombre = ?, costo_origen_compra = CASE WHEN unidades_por_paquete IS ? AND precio_compra IS ? THEN costo_origen_compra END,
           unidades_por_paquete = ?, precio_venta = ?,
-          precio_compra = ?, codigo_barras = ?,
+          precio_compra = ?, costo_cero_confirmado = ?, codigo_barras = ?,
           es_venta_defecto = ?, es_compra_defecto = ?
         WHERE id = ? AND producto_id = ?
       `).run(
@@ -124,6 +125,9 @@ const update = (req, res) => {
         unidades_por_paquete ?? presentacion.unidades_por_paquete,
         precio_venta ?? presentacion.precio_venta,
         precio_compra ?? presentacion.precio_compra,
+        (precio_compra ?? presentacion.precio_compra) === 0 && costo_cero_confirmado != null
+          ? Number(costo_cero_confirmado === true)
+          : (precio_compra == null || precio_compra === presentacion.precio_compra ? presentacion.costo_cero_confirmado : 0),
         codigo_barras === undefined ? presentacion.codigo_barras : codigo_barras || null,
         es_venta_defecto == null ? presentacion.es_venta_defecto : Number(Boolean(es_venta_defecto)),
         es_compra_defecto == null ? presentacion.es_compra_defecto : Number(Boolean(es_compra_defecto)),

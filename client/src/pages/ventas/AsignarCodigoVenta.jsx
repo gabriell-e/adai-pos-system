@@ -4,7 +4,7 @@ import Modal from '../../components/Modal'
 import { buscarProductos } from '../../utils/buscar'
 import { opcionPresentacion } from '../../utils/presentaciones'
 
-const AsignarCodigoVenta = ({ productos, seleccion, onCerrar, onAsignado }) => {
+const AsignarCodigoVenta = ({ productos, seleccion, onCerrar, onAsignado, onGestion }) => {
   const [busqueda, setBusqueda] = useState('')
   const [productoId, setProductoId] = useState(seleccion.productoId ?? null)
   const [destinoElegido, setDestino] = useState(null)
@@ -70,6 +70,13 @@ const AsignarCodigoVenta = ({ productos, seleccion, onCerrar, onAsignado }) => {
             )}
           </select>
         </label>}
+        {seleccion.codigo && <div className="flex flex-wrap gap-3 text-sm text-emerald-700">
+          <button type="button" disabled={guardando} onClick={() => onGestion({ codigo })}>Crear producto</button>
+          {producto && <>
+            <button type="button" disabled={guardando} onClick={() => onGestion({ codigo, producto })}>Editar producto</button>
+            <button type="button" disabled={guardando} onClick={() => onGestion({ codigo, producto, presentaciones: true })}>Gestionar presentaciones</button>
+          </>}
+        </div>}
         {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
         <div className="flex justify-end gap-2">
           <button type="button" disabled={guardando} onClick={onCerrar} className="px-3 py-2 text-sm">Cancelar</button>

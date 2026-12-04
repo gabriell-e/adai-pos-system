@@ -1,4 +1,5 @@
 const { db } = require('../db')
+const { costoValido } = require('../utils/finanzas')
 const { cajaActiva } = require('../utils/monetario')
 const { ahora } = require('../utils/fecha')
 const { descontarStock } = require('../utils/stock')
@@ -11,7 +12,8 @@ const getAll = (req, res) => {
         p.nombre        AS producto_nombre,
         p.unidad        AS producto_unidad,
         p.precio_venta  AS producto_precio_venta,
-        c.precio_compra_unitario AS producto_precio_compra,
+        CASE WHEN ${costoValido('c.precio_compra_unitario', 'c.costo_cero_confirmado')}
+          THEN c.precio_compra_unitario END AS producto_precio_compra,
         u.nombre        AS usuario_nombre
       FROM consumo_propio c
       JOIN productos p ON c.producto_id = p.id
@@ -37,10 +39,11 @@ const crear = (req, res) => {
       if (!producto) throw new Error('Producto no encontrado o inactivo')
       descontarStock(producto_id, cantidad)
 
+      const ceroConfirmado = producto.costo_cero_confirmado && producto.precio_compra === 0
       const result = db.prepare(`
-        INSERT INTO consumo_propio (producto_id, usuario_id, cantidad, precio_compra_unitario, motivo, creado_en, caja_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-      `).run(producto_id, usuario_id, cantidad, producto.precio_compra > 0 ? producto.precio_compra : null, motivo || null, ahora(), cajaActiva(req.usuario)?.id ?? null)
+        INSERT INTO consumo_propio (producto_id, usuario_id, cantidad, precio_compra_unitario, motivo, creado_en, caja_id, costo_cero_confirmado)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(producto_id, usuario_id, cantidad, producto.precio_compra > 0 || ceroConfirmado ? producto.precio_compra : null, motivo || null, ahora(), cajaActiva(req.usuario)?.id ?? null, Number(Boolean(ceroConfirmado)))
 
       db.prepare(`
         INSERT INTO movimientos_stock

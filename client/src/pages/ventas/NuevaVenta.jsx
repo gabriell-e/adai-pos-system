@@ -3,7 +3,8 @@ import ReposicionVenta from './ReposicionVenta'
 import AsignarCodigoVenta from './AsignarCodigoVenta'
 import { contenido, completas, stockCompartido, faltaStock } from '../../utils/presentaciones'
 import useOperacion from '../../api/useOperacion'
-import { useState, useEffect, useRef, useMemo } from 'react'
+import Productos from '../productos/Productos'
+import { useState, useEffect, useEffectEvent, useRef, useMemo } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import api from '../../api/axios'
 import { useAuth } from '../../context/AuthContext'
@@ -34,6 +35,7 @@ const NuevaVenta = () => {
   const [aviso, setAviso] = useState('')
   const navigate    = useNavigate()
 
+  const [gestionProducto, setGestionProducto] = useState(null)
   const [productos, setProductos]     = useState([])
   const [catalogoCargado, setCatalogoCargado] = useState(false)
   const [clientes, setClientes]       = useState([])
@@ -105,6 +107,23 @@ const NuevaVenta = () => {
   const resultados = coincidencias.slice(0, MAX_RESULTADOS)
   const totalResultados = coincidencias.length
 
+  const procesarCodigo = codigo => {
+    if (guardando.current) return
+    const destinos = coincidenciasCodigo(productos, codigo)
+    if (destinos.length === 1) {
+      const { producto, presentacion } = destinos[0]
+      agregarAlCarrito(producto, presentacion, true)
+    } else if (destinos.length > 1) {
+      setError('El código corresponde a más de un artículo. Revisá el catálogo.')
+    } else if (!catalogoCargado) {
+      setError('Esperá a que se cargue el catálogo')
+    } else if (puedeReponer) {
+      setAsignacionCodigo({ codigo })
+    } else {
+      setError('Código desconocido. Pedí a un administrador que lo asigne.')
+    }
+  }
+
   const handleProductoKeyDown = (e) => {
     if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
       e.preventDefault()
@@ -112,24 +131,13 @@ const NuevaVenta = () => {
       const codigo = e.currentTarget.value.trim()
       if (!codigo) return
 
-      const destinos = coincidenciasCodigo(productos, codigo)
-      if (destinos.length === 1) {
-        const { producto, presentacion } = destinos[0]
-        agregarAlCarrito(producto, presentacion, true)
-      } else if (destinos.length > 1) {
-        setError('El código corresponde a más de un artículo. Revisá el catálogo.')
-      } else if (resultados[selectedIndex]) {
+      if (!coincidenciasCodigo(productos, codigo).length && resultados[selectedIndex]) {
         const producto = resultados[selectedIndex]
         if (producto.presentaciones?.length > 1) mostrarSelectorPres(producto)
         else agregarAlCarrito(producto, presentacionVenta(producto))
         return
-      } else if (!catalogoCargado) {
-        setError('Esperá a que se cargue el catálogo')
-      } else if (puedeReponer) {
-        setAsignacionCodigo({ codigo })
-      } else {
-        setError('Código desconocido. Pedí a un administrador que lo asigne.')
       }
+      procesarCodigo(codigo)
       setBusqueda('')
       setSelectedIndex(-1)
       return
@@ -485,6 +493,39 @@ const NuevaVenta = () => {
     }
   }
 
+  const recibirEscaneo = useEffectEvent(procesarCodigo)
+  const dialogoActivo = Boolean(asignacionCodigo || gestionProducto || reposicion || mostrarModalCliente || showPresSelector)
+  useEffect(() => {
+    if (dialogoActivo) return
+    let codigo = ''
+    let ultimo = -Infinity
+    const leer = e => {
+      const ahora = performance.now()
+      if (e.defaultPrevented || e.isComposing || e.repeat || e.ctrlKey || e.altKey || e.metaKey ||
+          e.target.closest?.('input, textarea, select, [contenteditable], [role="dialog"]')) {
+        codigo = ''
+        return
+      }
+      if (ahora - ultimo > 45) codigo = ''
+      ultimo = ahora
+      if (e.key === 'Shift') return
+      if (e.key === 'Enter') {
+        const lectura = codigo
+        codigo = ''
+        if (lectura.length < 3) return
+        e.preventDefault()
+        e.stopPropagation()
+        recibirEscaneo(lectura)
+      } else if (/^[!-~]$/.test(e.key)) {
+        codigo += e.key
+      } else {
+        codigo = ''
+      }
+    }
+    window.addEventListener('keydown', leer, true)
+    return () => window.removeEventListener('keydown', leer, true)
+  }, [dialogoActivo])
+
   return (
     <div className="flex flex-col gap-6 xl:h-full xl:flex-row">
 
@@ -499,7 +540,7 @@ const NuevaVenta = () => {
 
         <div>
           <h1 className="text-2xl font-bold text-gray-800">Nueva Venta</h1>
-          <p className="text-sm text-gray-500 mt-0.5">Escaneá en el buscador o buscá por nombre</p>
+          <p className="text-sm text-gray-500 mt-0.5">Escaneá un código o buscá por nombre</p>
         </div>
 
         {/* Buscador productos */}
@@ -1011,7 +1052,15 @@ const NuevaVenta = () => {
       {reposicion && <ReposicionVenta productos={productos} seleccion={reposicion}
         onCerrar={() => setReposicion(null)} onRegistrada={reposicionRegistrada} />}
       {asignacionCodigo && <AsignarCodigoVenta productos={productos} seleccion={asignacionCodigo}
-        onCerrar={cerrarAsignacionCodigo} onAsignado={codigoAsignado} />}
+        onCerrar={cerrarAsignacionCodigo} onAsignado={codigoAsignado}
+        onGestion={gestion => { setAsignacionCodigo(null); setGestionProducto(gestion) }} />}
+      {gestionProducto && <Productos gestion={gestionProducto}
+        onCerrar={() => setGestionProducto(null)}
+        onGuardado={async id => {
+          const { data } = await api.get(`/productos/${id}`)
+          setProductos(prev => [...prev.filter(p => p.id !== id), data])
+          setGestionProducto(null)
+        }} />}
     </div>
   )
 }
